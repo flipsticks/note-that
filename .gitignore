@@ -1,0 +1,19 @@
+# Swift / Xcode build artifacts
+.build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+
+# Bundled / generated dependencies & release outputs (regenerate via scripts/setup_deps.sh & scripts/bundle_app.sh)
+vendor/
+models/
+dist/
+Helpers/notethat-llm
+*.gguf
+*.app/
+
+# OS & editor
+.DS_Store
+*.tmp
+*.swp
