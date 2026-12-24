@@ -1,17 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Fullscreen-friendly Teacher's Presenter Control Centre:
-/// - Large top presenter deck with separate Session/Mic controls and visible single-key badges.
-/// - Three-column main workspace: 2-column live interactive Board Preview (left) + Live Transcript (right).
-/// - Hovering into the Board Preview unlocks click-to-type editing; moving out arms direct single-key controls.
+/// Streamlined Teacher's Presenter Control Centre:
+/// - Decluttered top bar focusing on active classroom buttons (Start/Stop, Pause/Resume, Note, Scrub, Change, Draw, New Topic, Review, Undo).
+/// - All display preferences tucked cleanly into a single `Display` dropdown menu on the right.
+/// - Three-column main workspace: 2-column row-aligned interactive Board Preview (pinned title) + Live Transcript with Context Window Meter.
 public struct ControlCentreView: View {
     @Bindable var controller: ClassroomSessionController
     public let onOpenBoardWindow: () -> Void
     @Environment(\.openSettings) private var openSettings
 
     @State private var showClearConfirmation = false
-    @State private var previewWidth: CGFloat = 760
+    @State private var previewViewportWidth: CGFloat = 760
+    @State private var previewViewportHeight: CGFloat = 560
 
     public init(
         controller: ClassroomSessionController,
@@ -24,6 +25,21 @@ public struct ControlCentreView: View {
     private var directKeysDimmed: Bool {
         controller.isPointerInBoardPreview
     }
+
+    private var previewBodySize: CGFloat { 14.5 }
+    private var previewHeadingSize: CGFloat { 16.5 }
+    private var previewRowHeight: CGFloat {
+        controller.boardFont.ruledRowHeight(bodySize: previewBodySize, headingSize: previewHeadingSize)
+    }
+
+    private var previewHorizontalPadding: CGFloat { 26 }
+    private var previewEffectiveWidth: CGFloat {
+        max(360, previewViewportWidth - previewHorizontalPadding * 2)
+    }
+    private var previewCornellGap: CGFloat { 24 }
+    private var previewDividerThickness: CGFloat { controller.theme.isRuledPaper ? 2.0 : 1.25 }
+    private var previewCueWidth: CGFloat { floor(previewEffectiveWidth * 0.34) }
+    private var previewNotesWidth: CGFloat { max(160, previewEffectiveWidth - previewCueWidth - previewCornellGap) }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -74,18 +90,18 @@ public struct ControlCentreView: View {
         }
     }
 
-    // MARK: - Fullscreen Presenter Top Deck
+    // MARK: - Streamlined Presenter Top Deck
 
     private var topPresenterDeck: some View {
         HStack(spacing: 10) {
-            // 1. Session & Mic Controls (separate!)
+            // 1. Separate Session & Mic Controls
             HStack(spacing: 8) {
                 sessionControlButton
                 micPauseButton
 
                 if controller.listeningState.isActivelyListening {
                     MicLevelBar(level: controller.audioLevel)
-                        .frame(width: 30, height: 8)
+                        .frame(width: 28, height: 8)
                 }
 
                 statusIndicatorCluster
@@ -95,7 +111,7 @@ public struct ControlCentreView: View {
                 .frame(height: 30)
                 .padding(.horizontal, 2)
 
-            // 2. Core Live Classroom Controls
+            // 2. Active Note-Taking Controls Only
             HStack(spacing: 7) {
                 presenterActionButton(
                     title: "Note",
@@ -121,7 +137,7 @@ public struct ControlCentreView: View {
                     title: controller.isListeningForEdit ? "Listening…" : "Change",
                     systemImage: "wand.and.stars",
                     keycap: "C",
-                    help: "Speak an instant edit (\(controller.editPhrase))",
+                    help: "Trailing or leading voice edit (\(controller.editPhrase))",
                     isHighlighted: controller.isListeningForEdit,
                     isDisabled: controller.listeningState == .loadingEngine
                 ) {
@@ -132,13 +148,23 @@ public struct ControlCentreView: View {
                     title: "Draw",
                     systemImage: "rectangle.dashed",
                     keycap: "D",
-                    help: "Reserve a blank square, rectangle, or circle for student drawing"
+                    help: "Insert a drawing space (\(controller.drawPhrase))"
                 ) {
                     controller.showDiagramSheet = true
                 }
 
                 presenterActionButton(
-                    title: controller.isReviewMode ? "Exit Review" : "Review",
+                    title: "New Topic",
+                    systemImage: "plus.rectangle.on.folder",
+                    keycap: "N",
+                    help: "Start a new heading (\(controller.newTopicPhrase))",
+                    isHighlighted: controller.pendingForceNewHeading
+                ) {
+                    controller.startNewTopicManual()
+                }
+
+                presenterActionButton(
+                    title: controller.isReviewMode ? "Exit" : "Review",
                     systemImage: "play.rectangle",
                     keycap: "V",
                     help: "Toggle end-of-lesson recall slides",
@@ -170,88 +196,116 @@ public struct ControlCentreView: View {
 
             Spacer(minLength: 6)
 
-            // 3. Appearance, Board Window, Controls Overview & Settings
+            // 3. Compact Right Utilities (Update pill, single Display submenu, Board, Export, Controls, Settings)
             HStack(spacing: 6) {
-                Button {
-                    controller.decreaseTextScale()
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("A−").font(.system(size: 12.5, weight: .semibold))
-                        KeycapBadge(label: "-", dimmed: directKeysDimmed)
+                if let release = controller.updater.availableRelease {
+                    Button {
+                        Task { await controller.updater.installAvailableUpdate() }
+                    } label: {
+                        Label("Update v\(release.version)", systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.blue)
+                    .controlSize(.small)
+                    .help("Download and install Note That v\(release.version)")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .help("Smaller board text (-)")
 
-                Button {
-                    controller.increaseTextScale()
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("A+").font(.system(size: 13, weight: .bold))
-                        KeycapBadge(label: "=", dimmed: directKeysDimmed)
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .help("Larger board text (= / +)")
-
+                // Single consolidated Display Settings submenu
                 Menu {
-                    ForEach(BoardTheme.allCases) { scheme in
-                        Button {
-                            controller.theme = scheme
-                        } label: {
-                            if controller.theme == scheme {
-                                Label(scheme.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(scheme.rawValue)
+                    Section("Text Size") {
+                        Button("Larger Text (⌘+)") { controller.increaseTextScale() }
+                        Button("Smaller Text (⌘−)") { controller.decreaseTextScale() }
+                        Button("Reset Size (⌘0)") { controller.resetTextScale() }
+                    }
+
+                    Menu("Colour Scheme (\(controller.theme.rawValue))") {
+                        ForEach(BoardTheme.allCases) { scheme in
+                            Button {
+                                controller.theme = scheme
+                            } label: {
+                                if controller.theme == scheme {
+                                    Label(scheme.rawValue, systemImage: "checkmark")
+                                } else {
+                                    Text(scheme.rawValue)
+                                }
                             }
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "paintpalette")
-                        KeycapBadge(label: "T", dimmed: directKeysDimmed)
-                    }
-                }
-                .menuStyle(.borderedButton)
-                .fixedSize()
-                .help("Colour scheme: \(controller.theme.rawValue) (press T to cycle)")
 
-                Menu {
-                    ForEach(BoardFontStyle.allCases) { font in
-                        Button {
-                            controller.boardFont = font
-                        } label: {
-                            if controller.boardFont == font {
-                                Label(font.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(font.rawValue)
+                    Menu("Display Font (\(controller.boardFont.rawValue))") {
+                        ForEach(BoardFontStyle.allCases) { font in
+                            Button {
+                                controller.boardFont = font
+                            } label: {
+                                if controller.boardFont == font {
+                                    Label(font.rawValue, systemImage: "checkmark")
+                                } else {
+                                    Text(font.rawValue)
+                                }
                             }
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "textformat")
-                        KeycapBadge(label: "F", dimmed: directKeysDimmed)
+
+                    Menu("Layout (\(controller.layoutStyle.rawValue))") {
+                        ForEach(NoteLayoutStyle.allCases) { style in
+                            Button {
+                                controller.layoutStyle = style
+                            } label: {
+                                if controller.layoutStyle == style {
+                                    Label(style.rawValue, systemImage: "checkmark")
+                                } else {
+                                    Text(style.rawValue)
+                                }
+                            }
+                        }
                     }
+
+                    Menu("Heading Mode") {
+                        ForEach(HeadingGroupingMode.allCases) { mode in
+                            Button {
+                                controller.headingGroupingMode = mode
+                            } label: {
+                                if controller.headingGroupingMode == mode {
+                                    Label(mode.rawValue, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.rawValue)
+                                }
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    Toggle("Show Notes Under Headings", isOn: $controller.showTakeaways)
+                    Toggle("Numbered Headings", isOn: $controller.showNumbers)
+                    Toggle("Differentiated Green Star", isOn: $controller.showDifferentiatedNote)
+
+                    Divider()
+
+                    Button("Toggle Presenter Full Screen") {
+                        controller.toggleControlCentreFullScreen()
+                    }
+                    Button("Toggle Projector Board Full Screen") {
+                        controller.toggleProjectorBoardFullScreen()
+                    }
+                } label: {
+                    Label("Display", systemImage: "paintbrush")
+                        .font(.system(size: 12, weight: .medium))
                 }
                 .menuStyle(.borderedButton)
+                .controlSize(.small)
                 .fixedSize()
-                .help("Display font: \(controller.boardFont.rawValue) (press F to cycle)")
+                .help("Theme, font, text size, layout, heading mode, and full screen")
 
-                presenterActionButton(
-                    title: "Board",
-                    systemImage: "macwindow",
-                    keycap: "B",
-                    help: "Show / focus Projector Board window"
-                ) {
+                Button {
                     onOpenBoardWindow()
+                } label: {
+                    Image(systemName: "macwindow")
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Show / focus Projector Board window (B)")
 
                 Menu {
                     Button(controller.layoutStyle == .cornell ? "Export Cornell Notes (PDF)…" : "Export Notes (PDF)…") {
@@ -282,11 +336,9 @@ public struct ControlCentreView: View {
 
                     Divider()
 
-                    Button(controller.showTakeaways ? "Headings Only on Board (H)" : "Show Notes on Board (H)") {
-                        controller.toggleShowTakeaways()
+                    Button("Check for Updates…") {
+                        Task { await controller.updater.checkForUpdates(silent: false) }
                     }
-
-                    Toggle("Differentiated Green Star", isOn: $controller.showDifferentiatedNote)
 
                     Divider()
 
@@ -298,31 +350,36 @@ public struct ControlCentreView: View {
                     Image(systemName: "square.and.arrow.up")
                 }
                 .menuStyle(.borderedButton)
+                .controlSize(.small)
                 .fixedSize()
-                .help("Export, layout toggles, or clear board")
+                .help("Export, updates, or clear board")
 
-                presenterActionButton(
-                    title: "Controls",
-                    systemImage: "keyboard",
-                    keycap: "?",
-                    help: "Open voice commands and keyboard shortcuts overview"
-                ) {
+                Button {
                     controller.showControlsOverview = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "keyboard")
+                        KeycapBadge(label: "?", dimmed: directKeysDimmed)
+                    }
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Controls overview popup (?)")
 
                 Button {
                     openSettings()
                 } label: {
                     Image(systemName: "gearshape")
-                        .frame(width: 24, height: 24)
+                        .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
                 .help("Settings (⌘,)")
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 68)
+        .padding(.vertical, 11)
+        .frame(minHeight: 64)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 
@@ -445,6 +502,7 @@ public struct ControlCentreView: View {
                     .font(.system(size: 12.5, weight: .medium))
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
+                    .fixedSize(horizontal: true, vertical: false)
                 KeycapBadge(label: keycap, dimmed: directKeysDimmed, inverted: isHighlighted)
             }
             .padding(.horizontal, 4)
@@ -501,18 +559,20 @@ public struct ControlCentreView: View {
 
     @ViewBuilder
     private var voiceEditBannerIfNeeded: some View {
-        if controller.isListeningForEdit {
+        if case .listeningForEdit(_, let hasTrailing) = controller.voiceMode {
             HStack(spacing: 12) {
                 Image(systemName: "wand.and.stars")
                     .foregroundStyle(.orange)
                     .font(.system(size: 15, weight: .semibold))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Listening for edit instruction…")
+                    Text(controller.liveEditInstructionDraft.isEmpty && hasTrailing
+                         ? "Speak your edit instruction now — or pause to apply what you just said"
+                         : "Listening for edit instruction… (waits briefly after you finish speaking)")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(controller.liveEditInstructionDraft.isEmpty
-                         ? "Speak what to change, e.g. \"change the last heading to Vocabulary\" or \"remove the second point\"."
+                         ? "e.g. \"change the heading to Vocabulary\", \"combine them under the same heading\", or \"remove the last point\""
                          : "\"\(controller.liveEditInstructionDraft)\"")
                         .font(.system(size: 12.5))
                         .foregroundStyle(controller.liveEditInstructionDraft.isEmpty ? .secondary : .primary)
@@ -527,7 +587,7 @@ public struct ControlCentreView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
                 .controlSize(.small)
-                .disabled(controller.liveEditInstructionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(controller.liveEditInstructionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasTrailing)
 
                 Button("Cancel Esc") {
                     controller.cancelVoiceEditMode()
@@ -542,11 +602,12 @@ public struct ControlCentreView: View {
         }
     }
 
-    // MARK: - Left Two Columns: Interactive Board Preview (Mirrors Projector Screen)
+    // MARK: - Left Two Columns: Pinned Title + Row-Aligned Interactive Board Preview
 
     private var interactiveBoardPreviewPane: some View {
-        VStack(spacing: 0) {
-            // Subtle preview status strip (teacher-only chrome)
+        let Rp = previewRowHeight
+        return VStack(spacing: 0) {
+            // Subtle teacher-only status strip
             HStack(spacing: 10) {
                 Image(systemName: controller.isPointerInBoardPreview ? "pencil.line" : "keyboard")
                     .font(.system(size: 11.5, weight: .semibold))
@@ -554,9 +615,18 @@ public struct ControlCentreView: View {
 
                 Text(controller.isPointerInBoardPreview
                      ? "Edit Mode — Click any heading, note, or drawing box to type"
-                     : "Board Preview — Move cursor here to edit · Direct keys armed")
+                     : "Board Preview — Hover here to edit · Direct keys armed")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(controller.isPointerInBoardPreview ? .primary : .secondary)
+
+                if controller.pendingForceNewHeading {
+                    Text("Next note → new heading")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.orange.opacity(0.14)))
+                }
 
                 Spacer()
 
@@ -567,7 +637,6 @@ public struct ControlCentreView: View {
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.borderless)
-                .help("Add a blank heading directly")
 
                 Button {
                     controller.showDiagramSheet = true
@@ -576,7 +645,6 @@ public struct ControlCentreView: View {
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.borderless)
-                .help("Add a square, rectangle, or circle placeholder")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -584,67 +652,122 @@ public struct ControlCentreView: View {
 
             Divider()
 
-            // Live mirrored board surface (exact theme + font + ruled paper)
-            ZStack {
-                RuledPaperBackgroundView(theme: controller.theme, lineSpacing: 28)
+            // PINNED LESSON TITLE & CORNELL COLUMN HEADERS (stays fixed while notes scroll!)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    TextField("Lesson title shown on board", text: $controller.lessonTitle)
+                        .textFieldStyle(.plain)
+                        .font(controller.boardFont.titleFont(size: 19))
+                        .foregroundStyle(controller.theme.primaryText)
 
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            // Editable Lesson Title header
-                            HStack(spacing: 12) {
-                                TextField("Lesson title shown on board", text: $controller.lessonTitle)
-                                    .textFieldStyle(.plain)
-                                    .font(controller.boardFont.titleFont(size: 19))
-                                    .foregroundStyle(controller.theme.primaryText)
+                    if !controller.notes.isEmpty {
+                        Text("\(controller.notes.count)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(controller.theme.mutedText)
+                    }
+                }
+                .padding(.horizontal, previewHorizontalPadding)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
 
-                                if !controller.notes.isEmpty {
-                                    Text("\(controller.notes.count)")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(controller.theme.mutedText)
-                                }
-                            }
-                            .padding(.bottom, 10)
+                Rectangle()
+                    .fill(controller.theme.borderRuleColor)
+                    .frame(height: controller.theme.isRuledPaper ? 2.0 : 1.25)
+                    .padding(.horizontal, previewHorizontalPadding)
 
-                            Rectangle()
-                                .fill(controller.theme.borderRuleColor)
-                                .frame(height: controller.theme.isRuledPaper ? 2.0 : 1.25)
+                if controller.layoutStyle == .cornell {
+                    HStack(spacing: 0) {
+                        Text("Cues & Headings")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(controller.theme.mutedText)
+                            .frame(width: previewCueWidth, alignment: .leading)
 
+                        Rectangle()
+                            .fill(controller.theme.borderRuleColor)
+                            .frame(width: previewDividerThickness, height: 26)
+                            .padding(.horizontal, (previewCornellGap - previewDividerThickness) / 2)
+
+                        Text("Notes")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(controller.theme.mutedText)
+                            .frame(width: previewNotesWidth, alignment: .leading)
+                    }
+                    .padding(.horizontal, previewHorizontalPadding)
+
+                    Rectangle()
+                        .fill(controller.theme.isRuledPaper ? controller.theme.borderRuleColor.opacity(0.65) : controller.theme.dividerColor)
+                        .frame(height: 1)
+                        .padding(.horizontal, previewHorizontalPadding)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(controller.theme.canvasColor)
+
+            // SCROLLING ROW-ALIGNED PREVIEW SURFACE
+            ScrollViewReader { proxy in
+                ScrollView {
+                    ZStack(alignment: .topLeading) {
+                        RuledPaperBackgroundView(
+                            theme: controller.theme,
+                            lineSpacing: Rp,
+                            drawRows: controller.theme.isRuledPaper
+                        )
+                        .frame(maxWidth: .infinity, minHeight: max(previewViewportHeight - 80, Rp * 16))
+
+                        Group {
                             if controller.notes.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text("Ready to capture lesson notes")
-                                        .font(controller.boardFont.headingFont(size: 22))
+                                        .font(controller.boardFont.headingFont(size: 20))
                                         .foregroundStyle(controller.theme.primaryText.opacity(0.65))
-                                    Text("Click Start (R) and say \"\(controller.wakePhrase)\" after a point, or press Return to capture manually. Say \"\(controller.scrubPhrase)\" (or Tab) to undo the latest point, or \"\(controller.editPhrase)\" (or C) to adjust anything.")
-                                        .font(.system(size: 13.5))
+                                    Text("Click Start (R) and say \"\(controller.wakePhrase)\" after a point, \"\(controller.drawPhrase)\" for a drawing box, \"\(controller.newTopicPhrase)\" for a new heading, \"\(controller.scrubPhrase)\" to remove the last item, or \"\(controller.editPhrase)\" to adjust anything.")
+                                        .font(.system(size: 13))
                                         .foregroundStyle(controller.theme.mutedText)
                                         .lineSpacing(4)
                                 }
-                                .padding(.top, 28)
+                                .padding(.top, Rp)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                            } else if controller.layoutStyle == .cornell {
+                                previewCornellGrid(rowHeight: Rp)
                             } else {
-                                if controller.layoutStyle == .cornell {
-                                    previewCornellGrid
-                                } else {
-                                    previewStandardList
-                                }
+                                previewStandardList(rowHeight: Rp)
                             }
-
-                            Spacer(minLength: 80)
                         }
-                        .padding(.horizontal, 28)
-                        .padding(.top, 22)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(width: previewEffectiveWidth, alignment: .leading)
+                        .padding(.horizontal, previewHorizontalPadding)
+                        .padding(.bottom, Rp * 2)
+                        .frame(maxWidth: .infinity, minHeight: max(previewViewportHeight - 80, Rp * 16), alignment: .top)
+                        .background(alignment: .top) {
+                            if controller.layoutStyle == .cornell && !controller.notes.isEmpty {
+                                HStack(spacing: 0) {
+                                    Color.clear.frame(width: previewCueWidth)
+                                    Rectangle()
+                                        .fill(controller.theme.borderRuleColor)
+                                        .frame(width: previewDividerThickness)
+                                        .padding(.horizontal, (previewCornellGap - previewDividerThickness) / 2)
+                                    Color.clear.frame(width: previewNotesWidth)
+                                }
+                                .frame(width: previewEffectiveWidth)
+                                .frame(maxHeight: .infinity)
+                                .allowsHitTesting(false)
+                            }
+                        }
                     }
-                    .onChange(of: controller.newestPointID) { _, newPointID in
-                        if let newPointID {
-                            withAnimation(.easeOut(duration: 0.25)) {
-                                proxy.scrollTo(newPointID, anchor: .bottom)
-                            }
-                        } else if let secID = controller.newestSectionID {
-                            withAnimation(.easeOut(duration: 0.25)) {
-                                proxy.scrollTo(secID, anchor: .bottom)
-                            }
+                }
+                .onGeometryChange(for: CGSize.self) { proxy in
+                    proxy.size
+                } action: { newSize in
+                    if newSize.width > 200 { previewViewportWidth = newSize.width }
+                    if newSize.height > 120 { previewViewportHeight = newSize.height }
+                }
+                .onChange(of: controller.newestPointID) { _, newPointID in
+                    if let newPointID {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            proxy.scrollTo(newPointID, anchor: .bottom)
+                        }
+                    } else if let secID = controller.newestSectionID {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            proxy.scrollTo(secID, anchor: .bottom)
                         }
                     }
                 }
@@ -653,35 +776,8 @@ public struct ControlCentreView: View {
         }
     }
 
-    private var previewCornellGrid: some View {
-        let total = max(360, previewWidth)
-        let cueW = floor(total * 0.34)
-        let gap: CGFloat = 24
-        let dividerT: CGFloat = controller.theme.isRuledPaper ? 2.0 : 1.25
-        let notesW = max(160, total - cueW - gap)
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                Text("Cues & Headings")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(controller.theme.mutedText)
-                    .frame(width: cueW, alignment: .leading)
-
-                Rectangle()
-                    .fill(controller.theme.borderRuleColor)
-                    .frame(width: dividerT, height: 28)
-                    .padding(.horizontal, (gap - dividerT) / 2)
-
-                Text("Notes")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(controller.theme.mutedText)
-                    .frame(width: notesW, alignment: .leading)
-            }
-
-            Rectangle()
-                .fill(controller.theme.isRuledPaper ? controller.theme.borderRuleColor.opacity(0.65) : controller.theme.dividerColor)
-                .frame(height: 1)
-
+    private func previewCornellGrid(rowHeight Rp: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(controller.notes.enumerated()), id: \.element.id) { index, note in
                 PreviewCornellRow(
                     index: index,
@@ -691,28 +787,23 @@ public struct ControlCentreView: View {
                     newestPointID: controller.newestPointID,
                     theme: controller.theme,
                     boardFont: controller.boardFont,
+                    headingSize: previewHeadingSize,
+                    bodySize: previewBodySize,
+                    rowHeight: Rp,
                     showNumbers: controller.showNumbers,
                     showTakeaways: controller.showTakeaways,
                     showDifferentiatedNote: controller.showDifferentiatedNote,
-                    cueWidth: cueW,
-                    notesWidth: notesW,
-                    gap: gap,
-                    dividerThickness: dividerT,
+                    cueWidth: previewCueWidth,
+                    notesWidth: previewNotesWidth,
+                    gap: previewCornellGap,
                     controller: controller
                 )
                 .id(note.id)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { newWidth in
-            if newWidth > 200 {
-                previewWidth = newWidth
-            }
-        }
     }
 
-    private var previewStandardList: some View {
+    private func previewStandardList(rowHeight Rp: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(controller.notes.enumerated()), id: \.element.id) { index, note in
                 PreviewStandardRow(
@@ -723,6 +814,10 @@ public struct ControlCentreView: View {
                     newestPointID: controller.newestPointID,
                     theme: controller.theme,
                     boardFont: controller.boardFont,
+                    headingSize: previewHeadingSize + 2,
+                    bodySize: previewBodySize,
+                    rowHeight: Rp,
+                    maxContentWidth: previewEffectiveWidth,
                     showNumbers: controller.showNumbers,
                     showTakeaways: controller.showTakeaways,
                     showDifferentiatedNote: controller.showDifferentiatedNote,
@@ -731,7 +826,6 @@ public struct ControlCentreView: View {
                 .id(note.id)
             }
         }
-        .padding(.top, 12)
     }
 
     // MARK: - Review Mode Presenter Slide Console
@@ -792,7 +886,8 @@ public struct ControlCentreView: View {
                                             theme: controller.theme,
                                             boardFont: controller.boardFont,
                                             scale: 0.9,
-                                            compact: true
+                                            compact: true,
+                                            rowHeight: previewRowHeight
                                         )
                                         .opacity(controller.isReviewAnswerRevealed ? 1.0 : 0.65)
                                     } else {
@@ -828,7 +923,6 @@ public struct ControlCentreView: View {
 
                 Divider()
 
-                // Big Presenter Slide Navigation Bar
                 VStack(spacing: 10) {
                     HStack(spacing: 12) {
                         Button {
@@ -918,39 +1012,56 @@ public struct ControlCentreView: View {
         }
     }
 
-    // MARK: - Right Column: Live Transcript Pane
+    // MARK: - Right Column: Live Transcript + Collapsible AI Context Window Meter
 
     private var liveTranscriptPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("Live Transcript")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
 
                 Spacer()
 
-                if !controller.liveTranscriptEntries.isEmpty || !controller.liveInProgressText.isEmpty {
-                    HStack(spacing: 10) {
-                        if !controller.liveTranscriptEntries.isEmpty {
-                            Button("Save…") {
-                                controller.exportTranscript()
-                            }
-                            .font(.system(size: 12))
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                        }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        controller.showContextMeter.toggle()
+                    }
+                } label: {
+                    Label("Context", systemImage: "gauge.with.dots.needle.33percent")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(controller.showContextMeter ? controller.theme.accentColor : nil)
+                .controlSize(.mini)
+                .help("Show or hide local AI context window consumption")
 
-                        Button("Clear") {
-                            controller.clearLiveTranscript()
+                if !controller.liveTranscriptEntries.isEmpty || !controller.liveInProgressText.isEmpty {
+                    if !controller.liveTranscriptEntries.isEmpty {
+                        Button("Save…") {
+                            controller.exportTranscript()
                         }
                         .font(.system(size: 12))
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
                     }
+
+                    Button("Clear") {
+                        controller.clearLiveTranscript()
+                    }
+                    .font(.system(size: 12))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+
+            if controller.showContextMeter {
+                Divider()
+                contextWindowMeterCard
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             Divider()
 
@@ -1028,26 +1139,90 @@ public struct ControlCentreView: View {
 
             Divider()
 
-            // Subtle voice trigger reference + engine badge
+            // Voice trigger strip + engine & context capacity indicator
             HStack(spacing: 8) {
-                Text("\"\(controller.wakePhrase)\" · \"\(controller.scrubPhrase)\" · \"\(controller.editPhrase)\"")
-                    .font(.system(size: 10.5))
+                Text("\"\(controller.wakePhrase)\" · \"\(controller.scrubPhrase)\" · \"\(controller.editPhrase)\" · \"\(controller.drawPhrase)\" · \"\(controller.newTopicPhrase)\"")
+                    .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 Spacer(minLength: 4)
 
-                Text(controller.intelligenceStatus.shortLabel)
+                Text("\(controller.intelligenceStatus.shortLabel) · \(controller.resolvedContextCapacityTokens / 1024)K")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Color(nsColor: .controlBackgroundColor).opacity(0.4))
         }
         .background(Color(nsColor: .textBackgroundColor).opacity(0.55))
+    }
+
+    private var contextWindowMeterCard: some View {
+        let m = controller.contextMetrics
+        let pct = Int(round(m.utilization * 100))
+        let barColor: Color = m.utilization > 0.85 ? .red : (m.utilization > 0.65 ? .orange : .blue)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(m.usedTokens) / \(m.maxContextTokens) tokens (\(pct)%)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+
+                Text(m.isExactFromModel ? "exact" : "est.")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(m.isExactFromModel ? .green : .secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill((m.isExactFromModel ? Color.green : Color.secondary).opacity(0.14)))
+
+                Spacer()
+
+                Text("\(m.remainingTokens) free")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.08))
+                    Capsule()
+                        .fill(barColor)
+                        .frame(width: max(4, geo.size.width * CGFloat(m.utilization)))
+                        .animation(.easeOut(duration: 0.25), value: m.utilization)
+                }
+            }
+            .frame(height: 6)
+
+            HStack(spacing: 8) {
+                Text("Sys \(m.systemTokens) · Board \(m.boardTokens) · Speech \(m.transcriptTokens)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+
+                Spacer()
+
+                HStack(spacing: 3) {
+                    ForEach(ContextCapacityPreset.allCases) { preset in
+                        Button(preset == .auto ? "Auto" : preset.rawValue) {
+                            controller.setContextCapacityPreset(preset)
+                        }
+                        .font(.system(size: 9.5, weight: controller.contextCapacityPreset == preset ? .bold : .medium))
+                        .buttonStyle(.bordered)
+                        .tint(controller.contextCapacityPreset == preset ? .blue : nil)
+                        .controlSize(.mini)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
     }
 
     private func commandColor(for kind: TranscriptCommandKind) -> Color {
@@ -1056,6 +1231,7 @@ public struct ControlCentreView: View {
         case .scrub: return .red
         case .edit: return .purple
         case .diagram: return .teal
+        case .newTopic: return .blue
         }
     }
 }
@@ -1084,7 +1260,7 @@ private struct KeycapBadge: View {
     }
 }
 
-// MARK: - Interactive Preview Rows (Cornell & Standard)
+// MARK: - Interactive Row-Aligned Preview Rows (Cornell & Standard)
 
 private struct PreviewCornellRow: View {
     let index: Int
@@ -1094,13 +1270,15 @@ private struct PreviewCornellRow: View {
     let newestPointID: UUID?
     let theme: BoardTheme
     let boardFont: BoardFontStyle
+    let headingSize: CGFloat
+    let bodySize: CGFloat
+    let rowHeight: CGFloat
     let showNumbers: Bool
     let showTakeaways: Bool
     let showDifferentiatedNote: Bool
     let cueWidth: CGFloat
     let notesWidth: CGFloat
     let gap: CGFloat
-    let dividerThickness: CGFloat
     let controller: ClassroomSessionController
 
     @State private var isHovered = false
@@ -1109,143 +1287,157 @@ private struct PreviewCornellRow: View {
     @FocusState private var headingFocused: Bool
 
     var body: some View {
+        let headNatH = boardFont.measuredHeadingLineHeight(size: headingSize)
+        let hGap = max(0, rowHeight - headNatH)
+        let hTopPad = max(0, hGap - 2)
+
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
-                    // Cue / Heading Column
-                    VStack(alignment: .leading, spacing: 6) {
-                        if isEditingHeading {
-                            TextField("Heading", text: $draftHeading, axis: .vertical)
-                                .textFieldStyle(.roundedBorder)
-                                .font(boardFont.headingFont(size: 16))
-                                .focused($headingFocused)
-                                .onSubmit { commitHeading() }
+                // Cue / Heading Column
+                VStack(alignment: .leading, spacing: 0) {
+                    if isEditingHeading {
+                        TextField("Heading", text: $draftHeading, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .font(boardFont.headingFont(size: headingSize))
+                            .focused($headingFocused)
+                            .onSubmit { commitHeading() }
 
-                            HStack(spacing: 6) {
-                                Button("Save") { commitHeading() }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.mini)
-                                Button("Cancel") { isEditingHeading = false }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                            }
-                        } else {
-                            HStack(alignment: .firstTextBaseline, spacing: showNumbers ? 6 : 0) {
-                                if showNumbers {
-                                    Text("\(index + 1).")
-                                        .font(boardFont.indexFont(size: 14))
-                                        .foregroundStyle(isNewestSection ? theme.accentColor : theme.mutedText)
-                                }
-                                Text(note.heading)
-                                    .font(boardFont.headingFont(size: 17))
-                                    .foregroundStyle(theme.primaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                draftHeading = note.heading
-                                isEditingHeading = true
-                                headingFocused = true
-                            }
+                        HStack(spacing: 6) {
+                            Button("Save") { commitHeading() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.mini)
+                            Button("Cancel") { isEditingHeading = false }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
                         }
-
-                        if showDifferentiatedNote && note.points.isEmpty && isNewestSection && !note.differentiatedHeading.isEmpty {
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(theme.differentiatedStarColor)
-                                Text(note.differentiatedHeading)
-                                    .font(boardFont.takeawayFont(size: 12))
-                                    .foregroundStyle(theme.differentiatedStarColor)
+                        .padding(.top, 4)
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: showNumbers ? 6 : 0) {
+                            if showNumbers {
+                                Text("\(index + 1).")
+                                    .font(boardFont.indexFont(size: headingSize * 0.85))
+                                    .foregroundStyle(isNewestSection ? theme.accentColor : theme.mutedText)
                             }
+                            Text(note.heading)
+                                .font(boardFont.headingFont(size: headingSize))
+                                .foregroundStyle(theme.primaryText)
+                                .lineSpacing(hGap)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-
-                        if isHovered && !isEditingHeading {
-                            HStack(spacing: 4) {
-                                Button {
-                                    controller.addManualPoint(toSection: note.id)
-                                } label: {
-                                    Label("Point", systemImage: "plus")
-                                        .font(.system(size: 10.5))
-                                }
-                                .buttonStyle(.borderless)
-                                .foregroundStyle(theme.accentColor)
-
-                                if index > 0 {
-                                    Button {
-                                        controller.moveNote(id: note.id, direction: -1)
-                                    } label: {
-                                        Image(systemName: "arrow.up").font(.system(size: 10.5))
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .foregroundStyle(theme.mutedText)
-                                }
-
-                                if index < totalCount - 1 {
-                                    Button {
-                                        controller.moveNote(id: note.id, direction: 1)
-                                    } label: {
-                                        Image(systemName: "arrow.down").font(.system(size: 10.5))
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .foregroundStyle(theme.mutedText)
-                                }
-
-                                Button(role: .destructive) {
-                                    controller.deleteNote(id: note.id)
-                                } label: {
-                                    Image(systemName: "trash").font(.system(size: 10.5))
-                                }
-                                .buttonStyle(.borderless)
-                                .foregroundStyle(.red.opacity(0.75))
-                            }
-                            .padding(.top, 2)
+                        .padding(.top, hTopPad)
+                        .padding(.bottom, 2)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            draftHeading = note.heading
+                            isEditingHeading = true
+                            headingFocused = true
                         }
                     }
-                    .frame(width: cueWidth, alignment: .leading)
-                    .padding(.vertical, 14)
 
-                    // Vertical Cornell divider (red on Ruled Paper)
-                    Rectangle()
-                        .fill(theme.borderRuleColor)
-                        .frame(width: dividerThickness)
-                        .padding(.horizontal, (gap - dividerThickness) / 2)
+                    if showDifferentiatedNote && note.points.isEmpty && isNewestSection && !note.differentiatedHeading.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(theme.differentiatedStarColor)
+                            Text(note.differentiatedHeading)
+                                .font(boardFont.takeawayFont(size: 12))
+                                .foregroundStyle(theme.differentiatedStarColor)
+                        }
+                        .padding(.top, 2)
+                    }
 
-                    // Right Notes Column
-                    VStack(alignment: .leading, spacing: 8) {
-                        if showTakeaways && !note.points.isEmpty {
-                            ForEach(Array(note.points.enumerated()), id: \.element.id) { pIdx, point in
-                                EditablePreviewPointRow(
-                                    sectionID: note.id,
-                                    pointIndex: pIdx,
-                                    pointCount: note.points.count,
-                                    point: point,
-                                    isNewestPoint: point.id == newestPointID,
-                                    theme: theme,
-                                    boardFont: boardFont,
-                                    showDifferentiatedNote: showDifferentiatedNote,
-                                    controller: controller
-                                )
-                                .id(point.id)
-                            }
-                        } else if isHovered {
+                    if isHovered && !isEditingHeading {
+                        HStack(spacing: 4) {
                             Button {
                                 controller.addManualPoint(toSection: note.id)
                             } label: {
-                                Label("Add note point", systemImage: "plus.circle")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.mutedText)
+                                Label("Point", systemImage: "plus")
+                                    .font(.system(size: 10.5))
                             }
                             .buttonStyle(.borderless)
-                        }
-                    }
-                    .frame(width: notesWidth, alignment: .leading)
-                    .padding(.vertical, 14)
-                }
-                .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(theme.accentColor)
 
-            Rectangle()
-                .fill(theme.dividerColor.opacity(theme.isRuledPaper ? 0.95 : 0.65))
-                .frame(height: 1)
+                            if index > 0 {
+                                Button {
+                                    controller.moveNote(id: note.id, direction: -1)
+                                } label: {
+                                    Image(systemName: "arrow.up").font(.system(size: 10.5))
+                                }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(theme.mutedText)
+                            }
+
+                            if index < totalCount - 1 {
+                                Button {
+                                    controller.moveNote(id: note.id, direction: 1)
+                                } label: {
+                                    Image(systemName: "arrow.down").font(.system(size: 10.5))
+                                }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(theme.mutedText)
+                            }
+
+                            Button(role: .destructive) {
+                                controller.deleteNote(id: note.id)
+                            } label: {
+                                Image(systemName: "trash").font(.system(size: 10.5))
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.red.opacity(0.75))
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(width: cueWidth, alignment: .leading)
+
+                Color.clear
+                    .frame(width: gap)
+
+                // Right Notes Column
+                VStack(alignment: .leading, spacing: 0) {
+                    if showTakeaways && !note.points.isEmpty {
+                        ForEach(Array(note.points.enumerated()), id: \.element.id) { pIdx, point in
+                            EditablePreviewPointRow(
+                                sectionID: note.id,
+                                pointIndex: pIdx,
+                                pointCount: note.points.count,
+                                point: point,
+                                isNewestPoint: point.id == newestPointID,
+                                theme: theme,
+                                boardFont: boardFont,
+                                bodySize: bodySize,
+                                rowHeight: rowHeight,
+                                maxWidth: notesWidth - 4,
+                                showDifferentiatedNote: showDifferentiatedNote,
+                                controller: controller
+                            )
+                            .id(point.id)
+                        }
+                    } else if isHovered {
+                        Button {
+                            controller.addManualPoint(toSection: note.id)
+                        } label: {
+                            Label("Add note point", systemImage: "plus.circle")
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.mutedText)
+                        }
+                        .buttonStyle(.borderless)
+                        .frame(height: rowHeight)
+                    } else {
+                        Color.clear.frame(height: rowHeight)
+                    }
+                }
+                .frame(width: notesWidth, alignment: .leading)
+            }
+
+            // One blank ruled row between sections; divider sits ON the row boundary with zero drift.
+            Color.clear
+                .frame(height: rowHeight)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(theme.dividerColor.opacity(theme.isRuledPaper ? 0.95 : 0.65))
+                        .frame(height: 1)
+                }
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
@@ -1265,6 +1457,10 @@ private struct PreviewStandardRow: View {
     let newestPointID: UUID?
     let theme: BoardTheme
     let boardFont: BoardFontStyle
+    let headingSize: CGFloat
+    let bodySize: CGFloat
+    let rowHeight: CGFloat
+    let maxContentWidth: CGFloat
     let showNumbers: Bool
     let showTakeaways: Bool
     let showDifferentiatedNote: Bool
@@ -1276,18 +1472,22 @@ private struct PreviewStandardRow: View {
     @FocusState private var headingFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let headNatH = boardFont.measuredHeadingLineHeight(size: headingSize)
+        let hGap = max(0, rowHeight - headNatH)
+        let hTopPad = max(0, hGap - 2)
+
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if showNumbers {
                     Text("\(index).")
-                        .font(boardFont.indexFont(size: 15))
+                        .font(boardFont.indexFont(size: headingSize * 0.85))
                         .foregroundStyle(isNewestSection ? theme.accentColor : theme.mutedText)
                 }
 
                 if isEditingHeading {
                     TextField("Heading", text: $draftHeading, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
-                        .font(boardFont.headingFont(size: 19))
+                        .font(boardFont.headingFont(size: headingSize))
                         .focused($headingFocused)
                         .onSubmit { commitHeading() }
                     Button("Save") { commitHeading() }
@@ -1298,8 +1498,9 @@ private struct PreviewStandardRow: View {
                         .controlSize(.mini)
                 } else {
                     Text(note.heading)
-                        .font(boardFont.headingFont(size: 21))
+                        .font(boardFont.headingFont(size: headingSize))
                         .foregroundStyle(theme.primaryText)
+                        .lineSpacing(hGap)
                         .onTapGesture {
                             draftHeading = note.heading
                             isEditingHeading = true
@@ -1334,9 +1535,11 @@ private struct PreviewStandardRow: View {
                     .foregroundStyle(theme.mutedText)
                 }
             }
+            .padding(.top, hTopPad)
+            .padding(.bottom, 2)
 
             if showTakeaways && !note.points.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(note.points.enumerated()), id: \.element.id) { pIdx, point in
                         EditablePreviewPointRow(
                             sectionID: note.id,
@@ -1346,6 +1549,9 @@ private struct PreviewStandardRow: View {
                             isNewestPoint: point.id == newestPointID,
                             theme: theme,
                             boardFont: boardFont,
+                            bodySize: bodySize,
+                            rowHeight: rowHeight,
+                            maxWidth: maxContentWidth - (showNumbers ? 28 : 4),
                             showDifferentiatedNote: showDifferentiatedNote,
                             controller: controller
                         )
@@ -1355,12 +1561,14 @@ private struct PreviewStandardRow: View {
                 .padding(.leading, showNumbers ? 24 : 0)
             }
 
-            Rectangle()
-                .fill(theme.dividerColor.opacity(0.75))
-                .frame(height: 1)
-                .padding(.top, 8)
+            Color.clear
+                .frame(height: rowHeight)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(theme.dividerColor.opacity(0.75))
+                        .frame(height: 1)
+                }
         }
-        .padding(.vertical, 10)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
     }
@@ -1379,6 +1587,9 @@ private struct EditablePreviewPointRow: View {
     let isNewestPoint: Bool
     let theme: BoardTheme
     let boardFont: BoardFontStyle
+    let bodySize: CGFloat
+    let rowHeight: CGFloat
+    let maxWidth: CGFloat
     let showDifferentiatedNote: Bool
     let controller: ClassroomSessionController
 
@@ -1389,7 +1600,11 @@ private struct EditablePreviewPointRow: View {
     @FocusState private var textFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let bodyNatH = boardFont.measuredBodyLineHeight(size: bodySize)
+        let bGap = max(0, rowHeight - bodyNatH)
+        let bTopPad = max(0, bGap - 2)
+
+        VStack(alignment: .leading, spacing: 0) {
             if isEditing {
                 if point.diagram != nil {
                     Picker("Shape", selection: $draftShape) {
@@ -1399,11 +1614,12 @@ private struct EditablePreviewPointRow: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 260)
+                    .padding(.vertical, 4)
                 }
 
                 TextField(point.diagram != nil ? "Drawing instructions" : "Note point", text: $draftText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
-                    .font(boardFont.takeawayFont(size: 13.5))
+                    .font(boardFont.takeawayFont(size: bodySize - 0.5))
                     .focused($textFocused)
                     .onSubmit { commit() }
 
@@ -1415,6 +1631,7 @@ private struct EditablePreviewPointRow: View {
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
                 }
+                .padding(.vertical, 4)
             } else {
                 HStack(alignment: .top, spacing: 6) {
                     if let diagram = point.diagram {
@@ -1422,8 +1639,10 @@ private struct EditablePreviewPointRow: View {
                             diagram: diagram,
                             theme: theme,
                             boardFont: boardFont,
-                            scale: 0.9,
-                            compact: true
+                            scale: 0.95,
+                            compact: true,
+                            rowHeight: rowHeight,
+                            maxAvailableWidth: max(140, maxWidth - 28)
                         )
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -1435,13 +1654,16 @@ private struct EditablePreviewPointRow: View {
                     } else {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Text("•")
-                                .font(boardFont.headingFont(size: 14))
+                                .font(boardFont.headingFont(size: bodySize))
                                 .foregroundStyle(isNewestPoint ? theme.accentColor : theme.mutedText)
                             Text(point.text)
-                                .font(boardFont.takeawayFont(size: 14.5))
+                                .font(boardFont.takeawayFont(size: bodySize))
                                 .foregroundStyle(theme.secondaryText)
+                                .lineSpacing(bGap)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        .padding(.top, bTopPad)
+                        .padding(.bottom, 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -1475,20 +1697,26 @@ private struct EditablePreviewPointRow: View {
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(theme.mutedText)
+                        .padding(.top, point.diagram == nil ? bTopPad : 8)
                     }
                 }
             }
 
             if showDifferentiatedNote && isNewestPoint && !point.differentiatedText.isEmpty && !isEditing {
+                let dNatH = boardFont.measuredBodyLineHeight(size: bodySize - 2)
+                let dGap = max(0, rowHeight - dNatH)
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 10.5))
                         .foregroundStyle(theme.differentiatedStarColor)
                     Text(point.differentiatedText)
-                        .font(boardFont.takeawayFont(size: 12.5))
+                        .font(boardFont.takeawayFont(size: bodySize - 2))
                         .foregroundStyle(theme.differentiatedStarColor)
+                        .lineSpacing(dGap)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.top, max(0, dGap - 2))
+                .padding(.bottom, 2)
                 .padding(.leading, point.diagram == nil ? 13 : 2)
             }
         }
@@ -1518,7 +1746,7 @@ private struct ControlsOverviewSheet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Controls Overview")
                         .font(.system(size: 20, weight: .bold))
-                    Text("Direct single-key controls work whenever you aren't editing inside the Board Preview or Settings.")
+                    Text("Direct single-key controls cover active teaching actions. Display options live inside the Display menu.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
@@ -1533,14 +1761,16 @@ private struct ControlsOverviewSheet: View {
             Divider()
 
             HStack(alignment: .top, spacing: 26) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 11) {
                     Text("Voice Commands")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.secondary)
 
-                    shortcutRow(badge: "\"\(controller.wakePhrase)\"", desc: "Capture point under matching heading (or start a new one)")
+                    shortcutRow(badge: "\"\(controller.wakePhrase)\"", desc: "Capture explicit point under matching heading (or new heading)")
                     shortcutRow(badge: "\"\(controller.scrubPhrase)\"", desc: "Remove the last captured point or heading")
-                    shortcutRow(badge: "\"\(controller.editPhrase)\"", desc: "Speak an instant edit to headings, points, or drawings")
+                    shortcutRow(badge: "\"\(controller.editPhrase)\"", desc: "Trailing edit (speak change first, then cue) OR leading edit (say cue first, pause, speak change)")
+                    shortcutRow(badge: "\"\(controller.drawPhrase)\"", desc: "Reserve a Square, Rectangle, or Circle drawing box with spoken instructions")
+                    shortcutRow(badge: "\"\(controller.newTopicPhrase)\"", desc: "Move on to a new heading (also matches \"new heading\" / \"next topic\")")
 
                     Divider().padding(.vertical, 4)
 
@@ -1557,24 +1787,23 @@ private struct ControlsOverviewSheet: View {
 
                 Divider()
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     Text("Direct Keyboard Shortcuts")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.secondary)
 
-                    shortcutRow(badge: "↩ Return", desc: "Note That (manual capture)")
+                    shortcutRow(badge: "↩ Return", desc: "Note That (manual capture) / apply active edit")
                     shortcutRow(badge: "⇥ Tab", desc: "Scrub That (remove last)")
                     shortcutRow(badge: "Space", desc: "Pause / Resume Mic (keeps context)")
                     shortcutRow(badge: "R", desc: "Start / Stop Session")
                     shortcutRow(badge: "C", desc: "Let's Change That (voice edit)")
                     shortcutRow(badge: "D", desc: "Add Drawing Space")
+                    shortcutRow(badge: "N", desc: "New Topic / Heading")
                     shortcutRow(badge: "V", desc: "Enter / Exit Lesson Review")
                     shortcutRow(badge: "Z", desc: "Undo last change")
-                    shortcutRow(badge: "H", desc: "Toggle Notes / Headings Only")
-                    shortcutRow(badge: "- / =", desc: "Smaller / Larger board text (0 resets)")
-                    shortcutRow(badge: "T / F", desc: "Cycle Colour Theme / Font")
                     shortcutRow(badge: "B", desc: "Focus Projector Board window")
                     shortcutRow(badge: "?", desc: "Toggle this Controls Overview")
+                    shortcutRow(badge: "Esc", desc: "Cancel edit / drop field focus / exit Review")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1591,7 +1820,7 @@ private struct ControlsOverviewSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 720)
+        .frame(width: 740)
     }
 
     private func shortcutRow(badge: String, desc: String) -> some View {
@@ -1601,10 +1830,10 @@ private struct ControlsOverviewSheet: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
-                .frame(minWidth: 102, alignment: .leading)
+                .frame(minWidth: 112, alignment: .leading)
 
             Text(desc)
-                .font(.system(size: 12.5))
+                .font(.system(size: 12.2))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1627,7 +1856,7 @@ private struct DiagramComposerSheet: View {
             Text("Add Student Drawing Space")
                 .font(.system(size: 18, weight: .bold))
 
-            Text("Reserves a clean blank shape on the board with instructions so students sketch or chart it themselves.")
+            Text("Reserves a blank 7-row shape on the projector board with instructions so students sketch or chart it themselves.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
 
@@ -1638,7 +1867,7 @@ private struct DiagramComposerSheet: View {
             }
             .pickerStyle(.segmented)
 
-            TextField("What should students draw? (e.g. Chart of inflation over time)", text: $label, axis: .vertical)
+            TextField("What should students draw? (e.g. Side profile of a Gothic cathedral)", text: $label, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...4)
 
@@ -1666,7 +1895,9 @@ private struct DiagramComposerSheet: View {
                     theme: controller.theme,
                     boardFont: controller.boardFont,
                     scale: 0.9,
-                    compact: true
+                    compact: true,
+                    rowHeight: 24,
+                    maxAvailableWidth: 340
                 )
                 Spacer()
             }
@@ -1703,7 +1934,7 @@ private struct DiagramComposerSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 480)
+        .frame(width: 490)
         .onAppear {
             selectedSectionID = controller.newestSectionID ?? controller.notes.last?.id
         }

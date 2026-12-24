@@ -13,6 +13,9 @@ public final class ClassroomSessionController {
         static let theme = "notethat.theme"
         static let boardFont = "notethat.boardFont"
         static let layoutStyle = "notethat.layoutStyle"
+        static let headingGroupingMode = "notethat.headingGroupingMode"
+        static let contextCapacityPreset = "notethat.contextCapacityPreset"
+        static let showContextMeter = "notethat.showContextMeter"
         static let showTakeaways = "notethat.showTakeaways"
         static let showNumbers = "notethat.showNumbers"
         static let showDifferentiatedNote = "notethat.showDifferentiatedNote"
@@ -20,6 +23,8 @@ public final class ClassroomSessionController {
         static let wakePhrase = "notethat.wakePhrase"
         static let scrubPhrase = "notethat.scrubPhrase"
         static let editPhrase = "notethat.editPhrase"
+        static let drawPhrase = "notethat.drawPhrase"
+        static let newTopicPhrase = "notethat.newTopicPhrase"
         static let contextWindow = "notethat.contextWindow"
         static let qualityTier = "notethat.qualityTier"
         static let faithfulness = "notethat.faithfulness"
@@ -58,7 +63,7 @@ public final class ClassroomSessionController {
     }
     public let sessionStartedAt = Date()
 
-    // MARK: - Display Preferences (persisted in UserDefaults)
+    // MARK: - Display & Grouping Preferences (persisted in UserDefaults)
     public var theme: BoardTheme {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: PrefKey.theme) }
     }
@@ -73,6 +78,15 @@ public final class ClassroomSessionController {
             UserDefaults.standard.set(layoutStyle.rawValue, forKey: PrefKey.layoutStyle)
             scheduleAutoSaveNotes()
         }
+    }
+    public var headingGroupingMode: HeadingGroupingMode {
+        didSet { UserDefaults.standard.set(headingGroupingMode.rawValue, forKey: PrefKey.headingGroupingMode) }
+    }
+    public var contextCapacityPreset: ContextCapacityPreset {
+        didSet { UserDefaults.standard.set(contextCapacityPreset.rawValue, forKey: PrefKey.contextCapacityPreset) }
+    }
+    public var showContextMeter: Bool {
+        didSet { UserDefaults.standard.set(showContextMeter, forKey: PrefKey.showContextMeter) }
     }
     public var showTakeaways: Bool {
         didSet {
@@ -98,19 +112,22 @@ public final class ClassroomSessionController {
         didSet { UserDefaults.standard.set(playCaptureChime, forKey: PrefKey.playCaptureChime) }
     }
 
-    // MARK: - Listening, Full-Session Transcript & Processing Light State
+    // MARK: - Listening, Transcript, Context Metrics & Updater State
     public var listeningState: ListeningState = .loadingEngine
     public var isProcessingNote: Bool = false
     public var isProcessingEdit: Bool = false
     public var audioLevel: Float = 0
     public var voiceMode: VoiceInteractionMode = .normal
     public var liveEditInstructionDraft: String = ""
-    /// Full session transcript retained in RAM until the user clears it or quits (asked whether to save on quit).
+    public var pendingForceNewHeading: Bool = false
+    /// Full session transcript retained in RAM until the user clears it or quits.
     public var liveTranscriptEntries: [LiveTranscriptEntry] = []
     public var liveInProgressText: String = ""
     public var intelligenceStatus: IntelligenceEngineStatus = .fallbackOnly("Preparing…")
+    public var contextMetrics: ContextUsageMetrics = ContextUsageMetrics()
     public var statusNotice: String?
     public var lastAutoSavedNotesURL: URL?
+    public let updater = AppUpdater()
 
     // MARK: - Review Mode & Presenter UI Coordination
     public var isReviewMode: Bool = false
@@ -139,10 +156,23 @@ public final class ClassroomSessionController {
             syncCommandDetector()
         }
     }
+    public var drawPhrase: String {
+        didSet {
+            UserDefaults.standard.set(drawPhrase, forKey: PrefKey.drawPhrase)
+            syncCommandDetector()
+        }
+    }
+    public var newTopicPhrase: String {
+        didSet {
+            UserDefaults.standard.set(newTopicPhrase, forKey: PrefKey.newTopicPhrase)
+            syncCommandDetector()
+        }
+    }
     public var contextWindowSeconds: Double {
         didSet {
             UserDefaults.standard.set(contextWindowSeconds, forKey: PrefKey.contextWindow)
-            transcriptBuffer.retentionSeconds = max(60, contextWindowSeconds + 30)
+            transcriptBuffer.retentionSeconds = max(120, contextWindowSeconds + 60)
+            refreshEstimatedContextMetrics()
         }
     }
     public var qualityTier: LLMQualityTier {
@@ -178,16 +208,17 @@ public final class ClassroomSessionController {
 
     // MARK: - Private Pipeline Components
     private let speechEngine = LiveSpeechEngine()
-    private let transcriptBuffer = RollingTranscriptBuffer(retentionSeconds: 120)
-    private let commandDetector = VoiceCommandDetector(
-        notePhrase: "note that",
-        scrubPhrase: "scrub that",
-        editPhrase: "let's change that"
-    )
+    private let transcriptBuffer = RollingTranscriptBuffer(retentionSeconds: 600)
+    private let commandDetector = VoiceCommandDetector()
     private let noteDistiller = NoteDistiller()
 
     private var currentUtteranceConsumedOccurrence: Int = 0
     private var editBufferUtterances: [String] = []
+    private var pendingTrailingEditCandidate: String = ""
+    private var currentEditIsSameUtterance: Bool = false
+    private var lastExactSystemTokens: Int = 420
+    private var lastMaxContextTokens: Int = 8192
+
     private var levelPollingTask: Task<Void, Never>?
     private var volatileTriggerTask: Task<Void, Never>?
     private var editCommitTask: Task<Void, Never>?
@@ -207,6 +238,9 @@ public final class ClassroomSessionController {
         self.theme = BoardTheme(rawValue: ud.string(forKey: PrefKey.theme) ?? "") ?? .whiteboard
         self.boardFont = BoardFontStyle(rawValue: ud.string(forKey: PrefKey.boardFont) ?? "") ?? .serif
         self.layoutStyle = NoteLayoutStyle(rawValue: ud.string(forKey: PrefKey.layoutStyle) ?? "") ?? .cornell
+        self.headingGroupingMode = HeadingGroupingMode(rawValue: ud.string(forKey: PrefKey.headingGroupingMode) ?? "") ?? .auto
+        self.contextCapacityPreset = ContextCapacityPreset(rawValue: ud.string(forKey: PrefKey.contextCapacityPreset) ?? "") ?? .auto
+        self.showContextMeter = ud.object(forKey: PrefKey.showContextMeter) as? Bool ?? false
         self.showTakeaways = ud.object(forKey: PrefKey.showTakeaways) as? Bool ?? true
         self.showNumbers = ud.object(forKey: PrefKey.showNumbers) as? Bool ?? true
         self.showDifferentiatedNote = ud.object(forKey: PrefKey.showDifferentiatedNote) as? Bool ?? true
@@ -217,12 +251,16 @@ public final class ClassroomSessionController {
         let savedWake = ud.string(forKey: PrefKey.wakePhrase) ?? "note that"
         let savedScrub = ud.string(forKey: PrefKey.scrubPhrase) ?? "scrub that"
         let savedEdit = ud.string(forKey: PrefKey.editPhrase) ?? "let's change that"
+        let savedDraw = ud.string(forKey: PrefKey.drawPhrase) ?? "draw that"
+        let savedTopic = ud.string(forKey: PrefKey.newTopicPhrase) ?? "new topic"
         self.wakePhrase = savedWake
         self.scrubPhrase = savedScrub
         self.editPhrase = savedEdit
+        self.drawPhrase = savedDraw
+        self.newTopicPhrase = savedTopic
 
         let savedWindow = ud.double(forKey: PrefKey.contextWindow)
-        self.contextWindowSeconds = savedWindow > 0 ? min(180, max(30, savedWindow)) : 75
+        self.contextWindowSeconds = savedWindow > 0 ? min(1800, max(30, savedWindow)) : 300
         self.qualityTier = LLMQualityTier(rawValue: ud.string(forKey: PrefKey.qualityTier) ?? "")
             ?? LLMQualityTier.recommendedForCurrentMac()
         self.faithfulness = NoteFaithfulness(rawValue: ud.string(forKey: PrefKey.faithfulness) ?? "")
@@ -242,8 +280,20 @@ public final class ClassroomSessionController {
             self.autoSaveFolderURL = NoteExporter.defaultSaveFolderURL()
         }
 
-        commandDetector.updatePhrases(note: savedWake, scrub: savedScrub, edit: savedEdit)
-        transcriptBuffer.retentionSeconds = max(60, self.contextWindowSeconds + 30)
+        commandDetector.updatePhrases(
+            note: savedWake,
+            scrub: savedScrub,
+            edit: savedEdit,
+            draw: savedDraw,
+            newTopic: savedTopic
+        )
+        transcriptBuffer.retentionSeconds = max(120, self.contextWindowSeconds + 60)
+        self.lastMaxContextTokens = self.contextCapacityPreset.resolvedTokens(for: self.qualityTier)
+        self.contextMetrics = ContextUsageMetrics(
+            systemTokens: self.lastExactSystemTokens,
+            maxContextTokens: self.lastMaxContextTokens,
+            isExactFromModel: false
+        )
         refreshMicrophones()
     }
 
@@ -258,6 +308,10 @@ public final class ClassroomSessionController {
 
     public var isAnyProcessingActive: Bool {
         isProcessingNote || isProcessingEdit
+    }
+
+    public var resolvedContextCapacityTokens: Int {
+        contextCapacityPreset.resolvedTokens(for: qualityTier)
     }
 
     public var customModelDisplayName: String? {
@@ -290,20 +344,34 @@ public final class ClassroomSessionController {
         listeningState = .loadingEngine
         refreshMicrophones()
 
+        let resolvedCtx = contextCapacityPreset.resolvedTokens(for: qualityTier)
         async let speechLocale = LiveSpeechEngine.ensureLocaleReady()
         async let llmStatus = noteDistiller.configure(
             tier: qualityTier,
             faithfulness: faithfulness,
+            contextTokens: resolvedCtx,
             customModelURL: customModelURL
         )
 
         let resolvedLocale = await speechLocale
         intelligenceStatus = await llmStatus
+        let snap = await noteDistiller.currentContextMetricsSnapshot()
+        lastExactSystemTokens = snap.systemTokens
+        lastMaxContextTokens = snap.maxContextTokens
+        refreshEstimatedContextMetrics()
 
         if resolvedLocale == nil {
             listeningState = .error("On-device English speech recognition is not available on this Mac.")
         } else {
             listeningState = .ready
+        }
+
+        // Silent non-blocking update check on startup
+        if updater.autoCheckForUpdates {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.updater.checkForUpdates(silent: true)
+            }
         }
     }
 
@@ -433,14 +501,38 @@ public final class ClassroomSessionController {
         }
     }
 
-    // MARK: - Settings Actions
+    // MARK: - Native Full Screen Helpers
+
+    public func toggleControlCentreFullScreen() {
+        toggleWindowFullScreen(titleContains: "Control Centre")
+    }
+
+    public func toggleProjectorBoardFullScreen() {
+        toggleWindowFullScreen(titleContains: "— Board")
+    }
+
+    private func toggleWindowFullScreen(titleContains fragment: String) {
+        if let window = NSApp.windows.first(where: { $0.title.contains(fragment) }) {
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            window.collectionBehavior.remove(.fullScreenAuxiliary)
+            window.collectionBehavior.remove(.fullScreenNone)
+            window.toggleFullScreen(nil)
+        }
+    }
+
+    // MARK: - Settings & Context Capacity Actions
 
     public func setQualityTier(_ newTier: LLMQualityTier) {
         guard newTier != qualityTier else { return }
         qualityTier = newTier
-        if newTier == .highQuality && contextWindowSeconds < 90 {
-            contextWindowSeconds = 90
-        }
+        reloadLLMConfiguration()
+    }
+
+    public func setContextCapacityPreset(_ preset: ContextCapacityPreset) {
+        guard preset != contextCapacityPreset else { return }
+        contextCapacityPreset = preset
+        lastMaxContextTokens = preset.resolvedTokens(for: qualityTier)
+        refreshEstimatedContextMetrics()
         reloadLLMConfiguration()
     }
 
@@ -495,16 +587,65 @@ public final class ClassroomSessionController {
     }
 
     private func reloadLLMConfiguration() {
-        showNotice("Updating model…")
+        let targetCtx = contextCapacityPreset.resolvedTokens(for: qualityTier)
+        showNotice("Updating model (\(targetCtx / 1024)K ctx)…")
         Task {
             let status = await noteDistiller.configure(
                 tier: qualityTier,
                 faithfulness: faithfulness,
+                contextTokens: targetCtx,
                 customModelURL: customModelURL
             )
             intelligenceStatus = status
-            showNotice(status.shortLabel)
+            let snap = await noteDistiller.currentContextMetricsSnapshot()
+            lastExactSystemTokens = snap.systemTokens
+            lastMaxContextTokens = snap.maxContextTokens
+            refreshEstimatedContextMetrics()
+            showNotice("\(status.shortLabel) · \(snap.maxContextTokens / 1024)K")
         }
+    }
+
+    private func estimateBoardTokens() -> Int {
+        let chars = notes.reduce(0) { total, sec in
+            let pts = sec.points.reduce(0) { $0 + $1.text.count + ($1.diagram?.label.count ?? 0) + 12 }
+            return total + sec.heading.count + pts + 16
+        }
+        return Int(Double(chars) / 3.6)
+    }
+
+    private func refreshEstimatedContextMetrics() {
+        let boardTok = estimateBoardTokens()
+        let bufferedChars = transcriptBuffer.totalBufferedCharacterCount
+        let maxTranscriptChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+        let activeChars = min(bufferedChars, maxTranscriptChars)
+        let transcriptTok = Int(Double(activeChars) / 3.6)
+        contextMetrics = ContextUsageMetrics(
+            systemTokens: lastExactSystemTokens,
+            boardTokens: boardTok,
+            transcriptTokens: transcriptTok,
+            generatedTokens: contextMetrics.generatedTokens,
+            maxContextTokens: max(512, lastMaxContextTokens),
+            isExactFromModel: false
+        )
+    }
+
+    private func applyTelemetry(_ telemetry: TokenTelemetry?) {
+        guard let telemetry else {
+            refreshEstimatedContextMetrics()
+            return
+        }
+        lastExactSystemTokens = telemetry.systemTokens
+        lastMaxContextTokens = telemetry.maxContextTokens
+        let estBoard = min(telemetry.userTokens, estimateBoardTokens())
+        let transcriptTok = max(0, telemetry.userTokens - estBoard)
+        contextMetrics = ContextUsageMetrics(
+            systemTokens: telemetry.systemTokens,
+            boardTokens: estBoard,
+            transcriptTokens: transcriptTok,
+            generatedTokens: telemetry.generatedTokens,
+            maxContextTokens: telemetry.maxContextTokens,
+            isExactFromModel: telemetry.isExact
+        )
     }
 
     public func refreshMicrophones() {
@@ -527,7 +668,13 @@ public final class ClassroomSessionController {
     }
 
     private func syncCommandDetector() {
-        commandDetector.updatePhrases(note: wakePhrase, scrub: scrubPhrase, edit: editPhrase)
+        commandDetector.updatePhrases(
+            note: wakePhrase,
+            scrub: scrubPhrase,
+            edit: editPhrase,
+            draw: drawPhrase,
+            newTopic: newTopicPhrase
+        )
         scheduleContextHintsRefresh()
     }
 
@@ -613,18 +760,9 @@ public final class ClassroomSessionController {
         }
     }
 
-    /// Backward-compatible aliases used by existing call sites.
-    public func toggleListening() {
-        toggleMicPause()
-    }
-
-    public func startListening() async {
-        await startSession()
-    }
-
-    public func stopListening() {
-        stopSession()
-    }
+    public func toggleListening() { toggleMicPause() }
+    public func startListening() async { await startSession() }
+    public func stopListening() { stopSession() }
 
     private func stopListeningAsync(clearRollingBuffer: Bool, targetState: ListeningState) async {
         volatileTriggerTask?.cancel()
@@ -640,6 +778,8 @@ public final class ClassroomSessionController {
             voiceMode = .normal
             liveEditInstructionDraft = ""
             editBufferUtterances.removeAll()
+            pendingTrailingEditCandidate = ""
+            currentEditIsSameUtterance = false
         }
 
         let trailing = liveInProgressText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -654,7 +794,9 @@ public final class ClassroomSessionController {
         await speechEngine.stop()
         if clearRollingBuffer {
             transcriptBuffer.clear()
+            pendingForceNewHeading = false
         }
+        refreshEstimatedContextMetrics()
 
         if case .error = listeningState, case .ready = targetState {
             return
@@ -680,6 +822,7 @@ public final class ClassroomSessionController {
         liveTranscriptEntries.removeAll()
         liveInProgressText = ""
         hasUnsavedTranscriptChanges = false
+        refreshEstimatedContextMetrics()
     }
 
     // MARK: - Display Cycling & Direct Actions
@@ -705,7 +848,7 @@ public final class ClassroomSessionController {
         showNotice(showTakeaways ? "Showing notes" : "Headings only")
     }
 
-    // MARK: - Manual Capture, Scrub & Voice Edit
+    // MARK: - Manual Capture, New Topic, Scrub & Voice Edit
 
     public func triggerManualCapture() {
         Task {
@@ -721,13 +864,47 @@ public final class ClassroomSessionController {
                 liveInProgressText = ""
             }
 
-            let recent = transcriptBuffer.recentContext(windowSeconds: contextWindowSeconds)
-            if recent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds)
+            if split.sinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && split.earlierContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 addManualBlankNote()
                 return
             }
 
-            await captureAndDistill(recentTranscript: recent, highlightedAfterPhrase: "")
+            await captureAndDistill(
+                earlierContext: split.earlierContext,
+                recentTranscript: split.sinceLastCapture,
+                highlightedAfterPhrase: "",
+                forceNewHeading: pendingForceNewHeading
+            )
+        }
+    }
+
+    public func startNewTopicManual() {
+        Task {
+            let liveTail = liveInProgressText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !liveTail.isEmpty {
+                transcriptBuffer.append(liveTail, at: Date())
+                liveInProgressText = ""
+            }
+
+            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds)
+            let fresh = split.sinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines)
+            if fresh.count >= 12 {
+                appendLiveTranscriptEntry(fresh, at: Date(), triggeredNote: true, commandKind: .newTopic)
+                await captureAndDistill(
+                    earlierContext: split.earlierContext,
+                    recentTranscript: fresh,
+                    highlightedAfterPhrase: "",
+                    forceNewHeading: true
+                )
+            } else if pendingForceNewHeading {
+                pendingForceNewHeading = false
+                addManualBlankNote()
+            } else {
+                pendingForceNewHeading = true
+                showNotice("Next note starts a new heading")
+            }
         }
     }
 
@@ -768,7 +945,6 @@ public final class ClassroomSessionController {
                 scrubbedLabel = "Scrubbed heading"
             }
         } else {
-            // Consecutive scrub fallback: peel off last point, or remove empty last heading
             let lastIdx = notes.count - 1
             if !notes[lastIdx].points.isEmpty {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -785,6 +961,7 @@ public final class ClassroomSessionController {
         lastAddedTarget = nil
         syncNewestPointersAfterMutation()
         clampReviewIndex()
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
         showNotice(scrubbedLabel)
     }
@@ -792,7 +969,11 @@ public final class ClassroomSessionController {
     public func toggleVoiceEditListening() {
         if isListeningForEdit {
             if liveEditInstructionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                cancelVoiceEditMode()
+                if !pendingTrailingEditCandidate.isEmpty {
+                    Task { await commitVoiceEditInstruction(overrideInstruction: pendingTrailingEditCandidate) }
+                } else {
+                    cancelVoiceEditMode()
+                }
             } else {
                 Task { await commitVoiceEditInstruction() }
             }
@@ -804,22 +985,38 @@ public final class ClassroomSessionController {
                 await startSession()
             }
             guard listeningState.isActivelyListening else { return }
-            enterVoiceEditMode(initialText: "")
+            currentEditIsSameUtterance = false
+            enterVoiceEditMode(initialText: "", trailingCandidate: "")
         }
     }
 
-    public func enterVoiceEditMode(initialText: String) {
+    public func enterVoiceEditMode(initialText: String, trailingCandidate: String = "") {
         volatileTriggerTask?.cancel()
         volatileTriggerTask = nil
         editCommitTask?.cancel()
         editCommitTask = nil
 
-        let cleaned = initialText.trimmingCharacters(in: .whitespacesAndNewlines)
-        voiceMode = .listeningForEdit(startedAt: Date())
-        editBufferUtterances = cleaned.isEmpty ? [] : [cleaned]
-        liveEditInstructionDraft = cleaned
-        showNotice("Listening for edit…")
-        scheduleEditCommitOrTimeout(hasContent: !cleaned.isEmpty)
+        let cleanedInitial = initialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedTrailing = trailingCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingTrailingEditCandidate = cleanedTrailing
+
+        voiceMode = .listeningForEdit(startedAt: Date(), hasTrailingCandidate: !cleanedTrailing.isEmpty)
+        editBufferUtterances = []
+        liveEditInstructionDraft = cleanedInitial
+
+        if !cleanedInitial.isEmpty {
+            // Leading edit: wait patiently (2.4s after last word) before applying.
+            showNotice("Listening for edit…")
+            scheduleEditTimer(delayMs: 2400, action: .commitDraftOrCancel)
+        } else if !cleanedTrailing.isEmpty {
+            // Could be trailing edit OR teacher paused before giving leading instructions:
+            // wait 1.8s — if they keep speaking it switches to leading edit; if silent, apply trailing!
+            showNotice("Wait to speak more, or applying last remark…")
+            scheduleEditTimer(delayMs: 1800, action: .commitTrailingIfStillEmpty)
+        } else {
+            showNotice("Listening for edit…")
+            scheduleEditTimer(delayMs: 6000, action: .commitDraftOrCancel)
+        }
     }
 
     public func cancelVoiceEditMode() {
@@ -827,25 +1024,31 @@ public final class ClassroomSessionController {
         editCommitTask = nil
         voiceMode = .normal
         editBufferUtterances.removeAll()
+        pendingTrailingEditCandidate = ""
+        currentEditIsSameUtterance = false
         liveEditInstructionDraft = ""
         showNotice("Edit cancelled")
     }
 
-    public func commitVoiceEditInstruction() async {
+    public func commitVoiceEditInstruction(overrideInstruction: String? = nil) async {
         editCommitTask?.cancel()
         editCommitTask = nil
 
-        let instruction = liveEditInstructionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosen = (overrideInstruction ?? liveEditInstructionDraft)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
         voiceMode = .normal
         editBufferUtterances.removeAll()
+        pendingTrailingEditCandidate = ""
+        currentEditIsSameUtterance = false
         liveEditInstructionDraft = ""
 
-        guard !instruction.isEmpty else {
+        guard !chosen.isEmpty else {
             showNotice("Edit cancelled")
             return
         }
 
-        let lower = instruction.lowercased()
+        let lower = chosen.lowercased()
         if lower == "never mind" || lower == "nevermind" || lower == "cancel" {
             showNotice("Edit cancelled")
             return
@@ -861,14 +1064,16 @@ public final class ClassroomSessionController {
             }
         }
 
-        appendLiveTranscriptEntry(instruction, at: Date(), triggeredNote: true, commandKind: .edit)
+        // Single clean [EDIT] entry in the transcript log
+        appendLiveTranscriptEntry(chosen, at: Date(), triggeredNote: true, commandKind: .edit)
 
         let edit = await noteDistiller.editBoard(
-            instruction: instruction,
-            recentTranscript: transcriptBuffer.fullRecentContext(windowSeconds: contextWindowSeconds),
+            instruction: chosen,
+            recentTranscript: transcriptBuffer.fullRecentContext(windowSeconds: min(contextWindowSeconds, 120)),
             currentSections: notes,
             lessonTitle: lessonTitle
         )
+        applyTelemetry(edit.telemetry)
         applyVoiceEdit(edit)
     }
 
@@ -1033,12 +1238,37 @@ public final class ClassroomSessionController {
                 newestSectionID = notes[dstIdx].id
                 newestPointID = pt.id
 
+            case .mergeSections:
+                guard notes.count >= 2 else {
+                    _ = undoStack.popLast()
+                    showNotice("Need two headings to combine")
+                    return
+                }
+                let srcIdx = resolveSectionIndex(edit.sectionIndex) ?? (notes.count - 1)
+                let dstIdx: Int = {
+                    if let raw = edit.targetSectionIndex, let resolved = resolveSectionIndex(raw), resolved != srcIdx {
+                        return resolved
+                    }
+                    return srcIdx == 0 ? 1 : (srcIdx - 1)
+                }()
+                let movedPoints = notes[srcIdx].points
+                notes[dstIdx].points.append(contentsOf: movedPoints)
+                if !edit.heading.isEmpty {
+                    notes[dstIdx].heading = edit.heading
+                }
+                let dstID = notes[dstIdx].id
+                notes.remove(at: srcIdx)
+                newestSectionID = dstID
+                newestPointID = movedPoints.last?.id ?? notes.first(where: { $0.id == dstID })?.points.last?.id
+                lastAddedTarget = nil
+
             case .noChange:
                 break
             }
         }
 
         clampReviewIndex()
+        refreshEstimatedContextMetrics()
         scheduleContextHintsRefresh()
         scheduleAutoSaveNotes()
         showNotice(edit.summaryMessage)
@@ -1063,6 +1293,7 @@ public final class ClassroomSessionController {
             newestPointID = pt.id
             lastAddedTarget = LastAddedTarget(sectionID: sectionID, pointID: pt.id, createdNewSection: false)
         }
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
     }
 
@@ -1077,8 +1308,7 @@ public final class ClassroomSessionController {
             shape: shape,
             label: cleanLabel.isEmpty ? "Draw your diagram here" : cleanLabel
         )
-        let diff = NoteDistiller.compactDifferentiated(from: "Draw: \(placeholder.label)")
-        let pt = NotePoint(text: "", differentiatedText: diff, diagram: placeholder)
+        let pt = NotePoint(text: "", differentiatedText: "", diagram: placeholder)
 
         pushUndoSnapshot()
         withAnimation(.easeOut(duration: 0.25)) {
@@ -1105,6 +1335,7 @@ public final class ClassroomSessionController {
             triggeredNote: true,
             commandKind: .diagram
         )
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
         showNotice("Added \(shape.rawValue.lowercased()) drawing space")
     }
@@ -1117,6 +1348,7 @@ public final class ClassroomSessionController {
             newestPointID = note.points.last?.id
             lastAddedTarget = LastAddedTarget(sectionID: note.id, pointID: note.points.last?.id, createdNewSection: true)
         }
+        refreshEstimatedContextMetrics()
         scheduleContextHintsRefresh()
         scheduleAutoSaveNotes()
     }
@@ -1128,6 +1360,7 @@ public final class ClassroomSessionController {
         guard notes[idx].heading != effective else { return }
         pushUndoSnapshot()
         notes[idx].heading = effective
+        refreshEstimatedContextMetrics()
         scheduleContextHintsRefresh()
         scheduleAutoSaveNotes()
     }
@@ -1139,6 +1372,7 @@ public final class ClassroomSessionController {
         guard notes[sIdx].points[pIdx].text != clean else { return }
         pushUndoSnapshot()
         notes[sIdx].points[pIdx].text = clean
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
     }
 
@@ -1153,6 +1387,7 @@ public final class ClassroomSessionController {
         diagram.label = clean.isEmpty ? "Student drawing" : clean
         diagram.shape = nextShape
         notes[sIdx].points[pIdx].diagram = diagram
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
     }
 
@@ -1172,6 +1407,7 @@ public final class ClassroomSessionController {
             notes[idx].points = lines.map { NotePoint(text: $0) }
         }
         syncNewestPointersAfterMutation()
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
     }
 
@@ -1183,6 +1419,7 @@ public final class ClassroomSessionController {
             notes[sIdx].points.remove(at: pIdx)
         }
         syncNewestPointersAfterMutation()
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
         showNotice("Removed point")
     }
@@ -1195,6 +1432,7 @@ public final class ClassroomSessionController {
         }
         syncNewestPointersAfterMutation()
         clampReviewIndex()
+        refreshEstimatedContextMetrics()
         scheduleContextHintsRefresh()
         scheduleAutoSaveNotes()
         showNotice("Removed heading")
@@ -1232,6 +1470,7 @@ public final class ClassroomSessionController {
             lastAddedTarget = snapshot.lastAddedTarget
         }
         clampReviewIndex()
+        refreshEstimatedContextMetrics()
         scheduleAutoSaveNotes()
         showNotice("Undone")
     }
@@ -1244,24 +1483,18 @@ public final class ClassroomSessionController {
             newestSectionID = nil
             newestPointID = nil
             lastAddedTarget = nil
+            pendingForceNewHeading = false
             isReviewMode = false
             reviewIndex = 0
             isReviewAnswerRevealed = false
         }
+        refreshEstimatedContextMetrics()
         showNotice("Board cleared")
     }
 
-    public func increaseTextScale() {
-        textScale = min(1.6, textScale + 0.1)
-    }
-
-    public func decreaseTextScale() {
-        textScale = max(0.75, textScale - 0.1)
-    }
-
-    public func resetTextScale() {
-        textScale = 1.0
-    }
+    public func increaseTextScale() { textScale = min(1.6, textScale + 0.1) }
+    public func decreaseTextScale() { textScale = max(0.75, textScale - 0.1) }
+    public func resetTextScale() { textScale = 1.0 }
 
     // MARK: - Lesson Review Presentation Mode
 
@@ -1318,8 +1551,7 @@ public final class ClassroomSessionController {
     }
 
     public func nextReviewTopic() {
-        guard isReviewMode, !notes.isEmpty else { return }
-        guard reviewIndex < notes.count - 1 else { return }
+        guard isReviewMode, !notes.isEmpty, reviewIndex < notes.count - 1 else { return }
         withAnimation(.easeInOut(duration: 0.22)) {
             reviewIndex += 1
             isReviewAnswerRevealed = false
@@ -1327,8 +1559,7 @@ public final class ClassroomSessionController {
     }
 
     public func previousReviewTopic() {
-        guard isReviewMode, !notes.isEmpty else { return }
-        guard reviewIndex > 0 else { return }
+        guard isReviewMode, !notes.isEmpty, reviewIndex > 0 else { return }
         withAnimation(.easeInOut(duration: 0.22)) {
             reviewIndex -= 1
             isReviewAnswerRevealed = false
@@ -1353,12 +1584,9 @@ public final class ClassroomSessionController {
         }
     }
 
-    // MARK: - Direct Single-Key Keyboard Shortcuts
+    // MARK: - Streamlined Direct Single-Key Shortcuts (Active Classroom Controls Only)
 
-    /// Handles modifierless presenter keys while protecting text editing, Settings, sheets, and Board Preview hover.
-    /// Returns `true` when the event was consumed (suppressing default macOS beep/focus traversal).
     public func handleDirectKeyDown(_ event: NSEvent, onOpenBoardWindow: () -> Void) -> Bool {
-        // Never intercept Command/Control/Option combos (menus, copy/paste, etc.)
         let blockedMods: NSEvent.ModifierFlags = [.command, .control, .option]
         if !event.modifierFlags.intersection(blockedMods).isEmpty {
             return false
@@ -1372,11 +1600,9 @@ public final class ClassroomSessionController {
         if let title = keyWindow?.title, title.localizedCaseInsensitiveContains("settings") {
             return false
         }
-
         if showDiagramSheet {
             return false
         }
-
         if showControlsOverview {
             if keyCode == 53 || charsRaw == "?" || chars == "/" {
                 showControlsOverview = false
@@ -1385,7 +1611,6 @@ public final class ClassroomSessionController {
             return false
         }
 
-        // If typing in an NSText / field editor, only intercept Esc to drop focus and re-arm direct keys.
         if keyWindow?.firstResponder is NSText {
             if keyCode == 53 {
                 keyWindow?.makeFirstResponder(nil)
@@ -1394,7 +1619,6 @@ public final class ClassroomSessionController {
             return false
         }
 
-        // Esc always cancels edit mode or exits review mode even when hovering preview.
         if keyCode == 53 {
             if isListeningForEdit {
                 cancelVoiceEditMode()
@@ -1407,43 +1631,25 @@ public final class ClassroomSessionController {
             return false
         }
 
-        // When hovering over the Board Preview in Control Centre, leave keys free for manual mouse/text editing.
         if isPointerInBoardPreview, let title = keyWindow?.title, title.contains("Control Centre") {
             return false
         }
 
-        // Review mode presentation navigation
         if isReviewMode {
             switch keyCode {
-            case 36, 76: // Return / Enter
-                revealOrAdvanceReview()
-                return true
-            case 49: // Space
-                toggleReviewReveal()
-                return true
-            case 124: // Right arrow
-                nextReviewTopic()
-                return true
-            case 123: // Left arrow
-                previousReviewTopic()
-                return true
-            default:
-                break
+            case 36, 76: revealOrAdvanceReview(); return true
+            case 49: toggleReviewReveal(); return true
+            case 124: nextReviewTopic(); return true
+            case 123: previousReviewTopic(); return true
+            default: break
             }
-            if chars == "v" {
-                exitReviewMode()
-                return true
-            }
-            if charsRaw == "?" || chars == "/" {
-                showControlsOverview.toggle()
-                return true
-            }
+            if chars == "v" { exitReviewMode(); return true }
+            if charsRaw == "?" || chars == "/" { showControlsOverview.toggle(); return true }
             return false
         }
 
-        // Normal Presenter View / Board View direct keys
         switch keyCode {
-        case 36, 76: // Return / Enter -> Note That (or commit voice edit)
+        case 36, 76: // Return / Enter -> Note That (or apply edit)
             triggerManualCapture()
             return true
         case 48: // Tab -> Scrub That
@@ -1460,47 +1666,16 @@ public final class ClassroomSessionController {
             showControlsOverview.toggle()
             return true
         }
-        if charsRaw == "+" || chars == "=" {
-            increaseTextScale()
-            return true
-        }
 
         switch chars {
-        case "r":
-            toggleSession()
-            return true
-        case "c":
-            toggleVoiceEditListening()
-            return true
-        case "d":
-            showDiagramSheet = true
-            return true
-        case "v":
-            toggleReviewMode()
-            return true
-        case "z":
-            undo()
-            return true
-        case "h":
-            toggleShowTakeaways()
-            return true
-        case "-":
-            decreaseTextScale()
-            return true
-        case "0":
-            resetTextScale()
-            return true
-        case "t":
-            cycleTheme()
-            return true
-        case "f":
-            cycleFont()
-            return true
-        case "b":
-            onOpenBoardWindow()
-            return true
-        default:
-            return false
+        case "r": toggleSession(); return true
+        case "c": toggleVoiceEditListening(); return true
+        case "d": showDiagramSheet = true; return true
+        case "n": startNewTopicManual(); return true
+        case "v": toggleReviewMode(); return true
+        case "z": undo(); return true
+        case "b": onOpenBoardWindow(); return true
+        default: return false
         }
     }
 
@@ -1595,14 +1770,18 @@ public final class ClassroomSessionController {
         }
     }
 
-    // MARK: - Real-Time Speech -> Multi-Command -> Distill / Scrub / Edit Pipeline
+    // MARK: - Real-Time Speech -> Multi-Command Pipeline
 
     private func handleSpeechUpdate(_ update: SpeechUpdate) {
         guard listeningState.isActivelyListening else { return }
 
-        // If waiting for a "Let's Change That" spoken instruction, route all speech into the edit draft.
+        // Route speech cleanly into the active edit draft, stripping any repeated trigger phrase.
         if isListeningForEdit {
-            let combined = (editBufferUtterances + [update.text])
+            let cleanPiece = currentEditIsSameUtterance
+                ? commandDetector.stripLeadingCommandPhrase(from: update.text, command: .edit)
+                : update.text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let combined = (editBufferUtterances + [cleanPiece])
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
@@ -1613,14 +1792,21 @@ public final class ClassroomSessionController {
                 return
             }
 
-            liveEditInstructionDraft = combined
-            if update.isFinal {
-                editBufferUtterances.append(update.text)
-                liveInProgressText = ""
-            } else {
-                liveInProgressText = update.text
+            if !combined.isEmpty {
+                liveEditInstructionDraft = combined
+                scheduleEditTimer(delayMs: 2400, action: .commitDraftOrCancel)
             }
-            scheduleEditCommitOrTimeout(hasContent: !combined.isEmpty)
+
+            if update.isFinal {
+                if !cleanPiece.isEmpty {
+                    editBufferUtterances.append(cleanPiece)
+                }
+                liveInProgressText = ""
+                currentEditIsSameUtterance = false
+                currentUtteranceConsumedOccurrence = 0
+            } else {
+                liveInProgressText = cleanPiece
+            }
             return
         }
 
@@ -1635,6 +1821,8 @@ public final class ClassroomSessionController {
                 let settleMs: Int = {
                     switch match.command {
                     case .note: return 1050
+                    case .draw: return 1100
+                    case .newTopic: return 850
                     case .scrub: return 450
                     case .edit: return 350
                     }
@@ -1663,10 +1851,11 @@ public final class ClassroomSessionController {
                 if self.currentUtteranceConsumedOccurrence == 0 {
                     self.transcriptBuffer.append(update.text, at: update.timestamp)
                     self.appendLiveTranscriptEntry(update.text, at: update.timestamp, triggeredNote: false, commandKind: nil)
+                    self.refreshEstimatedContextMetrics()
                 } else if let match = self.commandDetector.scanLatest(in: update.text),
                           !match.textAfterPhrase.isEmpty {
-                    // Retain words spoken after an already-fired command without re-firing it.
                     self.transcriptBuffer.append(match.textAfterPhrase, at: update.timestamp)
+                    self.refreshEstimatedContextMetrics()
                 }
             }
             self.currentUtteranceConsumedOccurrence = 0
@@ -1695,22 +1884,70 @@ public final class ClassroomSessionController {
             return true
 
         case .edit:
+            // Combine recent trailing speech right before the edit phrase for trailing edits!
+            let fromBuffer = transcriptBuffer.recentTrailingSpeech(seconds: 20, now: timestamp)
+            let before = match.textBeforePhrase
+            let trailingCandidate: String
+            if before.isEmpty {
+                trailingCandidate = fromBuffer
+            } else if fromBuffer.localizedCaseInsensitiveContains(before) {
+                trailingCandidate = fromBuffer
+            } else {
+                trailingCandidate = [fromBuffer, before]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+            }
+            liveInProgressText = ""
+            currentEditIsSameUtterance = true
+            enterVoiceEditMode(initialText: match.textAfterPhrase, trailingCandidate: trailingCandidate)
+            return true
+
+        case .draw:
+            if !match.textBeforePhrase.isEmpty {
+                transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
+            }
+            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
+            transcriptBuffer.markNoteCaptured(at: timestamp)
             if commitEntry {
-                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .edit)
+                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .diagram)
                 liveInProgressText = ""
             }
-            enterVoiceEditMode(initialText: match.textAfterPhrase)
+            await captureAndDistillDraw(
+                earlierContext: split.earlierContext,
+                recentTranscript: split.sinceLastCapture,
+                highlightedAfterPhrase: match.textAfterPhrase
+            )
+            return true
+
+        case .newTopic:
+            if !match.textBeforePhrase.isEmpty {
+                transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
+            }
+            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
+            let hasContent = !match.textAfterPhrase.isEmpty || split.sinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines).count >= 12
+            if commitEntry {
+                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .newTopic)
+                liveInProgressText = ""
+            }
+            if hasContent {
+                transcriptBuffer.markNoteCaptured(at: timestamp)
+                await captureAndDistill(
+                    earlierContext: split.earlierContext,
+                    recentTranscript: split.sinceLastCapture,
+                    highlightedAfterPhrase: match.textAfterPhrase,
+                    forceNewHeading: true
+                )
+            } else {
+                pendingForceNewHeading = true
+                showNotice("Next note starts a new heading")
+            }
             return true
 
         case .note:
             if !match.textBeforePhrase.isEmpty {
                 transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
             }
-            let recentContext = transcriptBuffer.recentContext(
-                windowSeconds: contextWindowSeconds,
-                minimumChars: 28,
-                now: timestamp
-            )
+            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
             transcriptBuffer.markNoteCaptured(at: timestamp)
 
             if commitEntry {
@@ -1719,24 +1956,39 @@ public final class ClassroomSessionController {
             }
 
             await captureAndDistill(
-                recentTranscript: recentContext,
-                highlightedAfterPhrase: match.textAfterPhrase
+                earlierContext: split.earlierContext,
+                recentTranscript: split.sinceLastCapture,
+                highlightedAfterPhrase: match.textAfterPhrase,
+                forceNewHeading: pendingForceNewHeading
             )
             return true
         }
     }
 
-    private func scheduleEditCommitOrTimeout(hasContent: Bool) {
+    private enum EditTimerAction {
+        case commitTrailingIfStillEmpty
+        case commitDraftOrCancel
+    }
+
+    private func scheduleEditTimer(delayMs: Int, action: EditTimerAction) {
         editCommitTask?.cancel()
         editCommitTask = Task { [weak self] in
-            if hasContent {
-                try? await Task.sleep(for: .milliseconds(1600))
-                guard let self, !Task.isCancelled, self.isListeningForEdit else { return }
-                await self.commitVoiceEditInstruction()
-            } else {
-                try? await Task.sleep(for: .seconds(5))
-                guard let self, !Task.isCancelled, self.isListeningForEdit else { return }
-                self.cancelVoiceEditMode()
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard let self, !Task.isCancelled, self.isListeningForEdit else { return }
+            switch action {
+            case .commitTrailingIfStillEmpty:
+                if self.liveEditInstructionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !self.pendingTrailingEditCandidate.isEmpty {
+                    await self.commitVoiceEditInstruction(overrideInstruction: self.pendingTrailingEditCandidate)
+                } else {
+                    await self.commitVoiceEditInstruction()
+                }
+            case .commitDraftOrCancel:
+                if self.liveEditInstructionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.cancelVoiceEditMode()
+                } else {
+                    await self.commitVoiceEditInstruction()
+                }
             }
         }
     }
@@ -1764,6 +2016,47 @@ public final class ClassroomSessionController {
     }
 
     private func captureAndDistill(
+        earlierContext: String,
+        recentTranscript: String,
+        highlightedAfterPhrase: String,
+        forceNewHeading: Bool
+    ) async {
+        guard !isProcessingNote else { return }
+        withAnimation(.easeOut(duration: 0.14)) {
+            isProcessingNote = true
+        }
+        defer {
+            withAnimation(.easeOut(duration: 0.2)) {
+                isProcessingNote = false
+            }
+        }
+
+        let shouldForceNew = forceNewHeading || pendingForceNewHeading
+        pendingForceNewHeading = false
+
+        let forceAppend = !shouldForceNew && headingGroupingMode == .stayUntilNewTopic && !notes.isEmpty
+        let snapshotSections = notes
+        let currentTitle = lessonTitle
+        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+
+        let distilled = await noteDistiller.distill(
+            earlierContext: earlierContext,
+            recentTranscript: recentTranscript,
+            highlightedAfterPhrase: highlightedAfterPhrase,
+            existingSections: snapshotSections,
+            lessonTitle: currentTitle,
+            forceAppendToLastSection: forceAppend,
+            forceNewHeading: shouldForceNew,
+            maxTranscriptChars: maxChars
+        )
+
+        transcriptBuffer.markNoteCaptured(at: Date())
+        applyTelemetry(distilled.telemetry)
+        applyDistilledResult(distilled)
+    }
+
+    private func captureAndDistillDraw(
+        earlierContext: String,
         recentTranscript: String,
         highlightedAfterPhrase: String
     ) async {
@@ -1777,18 +2070,25 @@ public final class ClassroomSessionController {
             }
         }
 
-        let snapshotSections = notes
-        let currentTitle = lessonTitle
-
-        let distilled = await noteDistiller.distill(
+        let forceAppend = headingGroupingMode == .stayUntilNewTopic && !notes.isEmpty && !pendingForceNewHeading
+        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+        let distilled = await noteDistiller.distillDrawSpace(
+            earlierContext: earlierContext,
             recentTranscript: recentTranscript,
             highlightedAfterPhrase: highlightedAfterPhrase,
-            existingSections: snapshotSections,
-            lessonTitle: currentTitle
+            existingSections: notes,
+            lessonTitle: lessonTitle,
+            forceAppendToLastSection: forceAppend,
+            maxTranscriptChars: maxChars
         )
 
+        pendingForceNewHeading = false
         transcriptBuffer.markNoteCaptured(at: Date())
+        applyTelemetry(distilled.telemetry)
+        applyDistilledResult(distilled)
+    }
 
+    private func applyDistilledResult(_ distilled: DistilledNoteResult) {
         switch distilled.action {
         case .noChange:
             showNotice("Already on board")
@@ -1815,11 +2115,10 @@ public final class ClassroomSessionController {
                     }
                 }
                 scheduleAutoSaveNotes()
-                showNotice("Added under #\(oneBasedIndex)")
+                showNotice(distilled.diagram != nil ? "Added drawing under #\(oneBasedIndex)" : "Added under #\(oneBasedIndex)")
                 playChimeIfEnabled()
                 return
             }
-            // Fall through to creating a new section if index no longer matches
             fallthrough
 
         case .newSection:

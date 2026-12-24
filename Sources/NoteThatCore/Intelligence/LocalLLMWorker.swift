@@ -24,6 +24,28 @@ public enum LocalLLMWorkerError: LocalizedError {
     }
 }
 
+public struct WorkerInferenceResponse: Equatable, Sendable {
+    public let text: String
+    public let systemTokens: Int
+    public let userTokens: Int
+    public let generatedTokens: Int
+    public let maxContextTokens: Int
+
+    public init(
+        text: String,
+        systemTokens: Int,
+        userTokens: Int,
+        generatedTokens: Int,
+        maxContextTokens: Int
+    ) {
+        self.text = text
+        self.systemTokens = systemTokens
+        self.userTokens = userTokens
+        self.generatedTokens = generatedTokens
+        self.maxContextTokens = maxContextTokens
+    }
+}
+
 /// Manages the crash-isolated `notethat-llm` Metal worker child process over newline-delimited base64 IPC.
 /// Keeps the system prompt warm in the KV cache for ~0.8s note distillation while guaranteeing that
 /// C++/Metal memory or shutdown issues can never crash the SwiftUI app.
@@ -34,7 +56,8 @@ public actor LocalLLMWorker {
     private var lineBuffer = Data()
 
     private var activeModelURL: URL?
-    private var activeContextTokens: Int = 1024
+    public private(set) var activeContextTokens: Int = 8192
+    public private(set) var lastSystemPromptTokens: Int = 0
     private var activeSystemPrompt: String = ""
 
     public init() {}
@@ -73,6 +96,7 @@ public actor LocalLLMWorker {
             throw LocalLLMWorkerError.modelNotFound(modelURL.path)
         }
 
+        let clampedCtx = max(512, min(32768, contextTokens))
         let proc = Process()
         proc.executableURL = helperURL
         let cores = ProcessInfo.processInfo.activeProcessorCount
@@ -80,8 +104,8 @@ public actor LocalLLMWorker {
         let systemB64 = Data(systemPrompt.utf8).base64EncodedString()
         proc.arguments = [
             "--model", modelURL.path,
-            "--ctx", "\(contextTokens)",
-            "--max-tokens", "192",
+            "--ctx", "\(clampedCtx)",
+            "--max-tokens", "224",
             "--threads", "\(threads)",
             "--system-b64", systemB64
         ]
@@ -104,17 +128,33 @@ public actor LocalLLMWorker {
             throw LocalLLMWorkerError.startupFailed("Worker exited before reporting ready.")
         }
 
-        guard readyLine == "READY" else {
+        if readyLine == "READY" {
+            self.activeContextTokens = clampedCtx
+            self.lastSystemPromptTokens = max(120, systemPrompt.count / 4)
+        } else if readyLine.hasPrefix("READY ") {
+            let parts = readyLine.split(separator: " ")
+            if parts.count >= 3,
+               let prefTok = Int(parts[1]),
+               let actualCtx = Int(parts[2]) {
+                self.lastSystemPromptTokens = prefTok
+                self.activeContextTokens = actualCtx
+            } else {
+                self.activeContextTokens = clampedCtx
+            }
+        } else {
             stop()
             throw LocalLLMWorkerError.startupFailed(readyLine)
         }
 
         self.activeModelURL = modelURL
-        self.activeContextTokens = contextTokens
         self.activeSystemPrompt = systemPrompt
     }
 
     public func distill(userPrompt: String) async throws -> String {
+        try await distillWithMetrics(userPrompt: userPrompt).text
+    }
+
+    public func distillWithMetrics(userPrompt: String) async throws -> WorkerInferenceResponse {
         if !isRunning {
             guard let modelURL = activeModelURL else {
                 throw LocalLLMWorkerError.workerClosed
@@ -139,21 +179,19 @@ public actor LocalLLMWorker {
             throw LocalLLMWorkerError.workerClosed
         }
 
-        if responseLine.hasPrefix("OK ") {
-            let payload = String(responseLine.dropFirst(3))
-            guard let decodedData = Data(base64Encoded: payload),
-                  let text = String(data: decodedData, encoding: .utf8) else {
-                throw LocalLLMWorkerError.inferenceFailed("Invalid UTF-8 response from worker.")
-            }
-            return text
-        }
-
-        throw LocalLLMWorkerError.inferenceFailed(responseLine)
+        return try parseInferenceResponse(responseLine, fallbackUserChars: userPrompt.count)
     }
 
-    /// Runs a one-shot custom system prompt (e.g. "let's change that" voice edits); the worker
+    /// Runs a one-shot custom system prompt (e.g. "let's change that" edits or "draw that"); the worker
     /// automatically re-warms the cached `DISTILL` system prompt immediately after responding.
     public func runCustom(systemPrompt: String, userPrompt: String) async throws -> String {
+        try await runCustomWithMetrics(systemPrompt: systemPrompt, userPrompt: userPrompt).text
+    }
+
+    public func runCustomWithMetrics(
+        systemPrompt: String,
+        userPrompt: String
+    ) async throws -> WorkerInferenceResponse {
         if !isRunning {
             guard let modelURL = activeModelURL else {
                 throw LocalLLMWorkerError.workerClosed
@@ -179,13 +217,46 @@ public actor LocalLLMWorker {
             throw LocalLLMWorkerError.workerClosed
         }
 
+        return try parseInferenceResponse(responseLine, fallbackUserChars: userPrompt.count)
+    }
+
+    private func parseInferenceResponse(
+        _ responseLine: String,
+        fallbackUserChars: Int
+    ) throws -> WorkerInferenceResponse {
+        if responseLine.hasPrefix("OKM ") {
+            let parts = responseLine.split(separator: " ", maxSplits: 5)
+            if parts.count == 6,
+               let sysTok = Int(parts[1]),
+               let usrTok = Int(parts[2]),
+               let genTok = Int(parts[3]),
+               let ctxTok = Int(parts[4]),
+               let decodedData = Data(base64Encoded: String(parts[5])),
+               let text = String(data: decodedData, encoding: .utf8) {
+                return WorkerInferenceResponse(
+                    text: text,
+                    systemTokens: sysTok,
+                    userTokens: usrTok,
+                    generatedTokens: genTok,
+                    maxContextTokens: ctxTok
+                )
+            }
+            throw LocalLLMWorkerError.inferenceFailed("Malformed OKM response from worker.")
+        }
+
         if responseLine.hasPrefix("OK ") {
             let payload = String(responseLine.dropFirst(3))
             guard let decodedData = Data(base64Encoded: payload),
                   let text = String(data: decodedData, encoding: .utf8) else {
                 throw LocalLLMWorkerError.inferenceFailed("Invalid UTF-8 response from worker.")
             }
-            return text
+            return WorkerInferenceResponse(
+                text: text,
+                systemTokens: lastSystemPromptTokens,
+                userTokens: max(1, fallbackUserChars / 4),
+                generatedTokens: max(1, text.count / 4),
+                maxContextTokens: activeContextTokens
+            )
         }
 
         throw LocalLLMWorkerError.inferenceFailed(responseLine)

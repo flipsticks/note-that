@@ -183,10 +183,12 @@ std::string generate_response(
     llama_sampler *sampler,
     int32_t cur_pos,
     int32_t n_ctx,
-    int32_t max_tokens
+    int32_t max_tokens,
+    int32_t &out_gen_tokens
 ) {
     std::string generated;
     generated.reserve(512);
+    out_gen_tokens = 0;
 
     llama_batch single = llama_batch_init(1, 0, 1);
     for (int32_t step = 0; step < max_tokens && cur_pos < n_ctx - 2; step++) {
@@ -196,6 +198,7 @@ std::string generate_response(
         if (llama_vocab_is_eog(vocab, next_tok)) {
             break;
         }
+        out_gen_tokens++;
         generated += token_to_piece(vocab, next_tok);
 
         // Stop cleanly if the model emits a standalone END sentinel line
@@ -263,8 +266,8 @@ int main(int argc, char **argv) {
     std::string system_prompt =
         "You are a sharp classroom board scribe. Distill the single most recent substantive "
         "point into structured plain lines ending with END.";
-    int32_t n_ctx = 2048;
-    int32_t max_tokens = 192;
+    int32_t n_ctx = 8192;
+    int32_t max_tokens = 224;
     int32_t n_threads = 4;
 
     for (int i = 1; i < argc; i++) {
@@ -272,7 +275,7 @@ int main(int argc, char **argv) {
         if (arg == "--model" && i + 1 < argc) {
             model_path = argv[++i];
         } else if (arg == "--ctx" && i + 1 < argc) {
-            n_ctx = std::max(512, std::min(8192, std::atoi(argv[++i])));
+            n_ctx = std::max(512, std::min(32768, std::atoi(argv[++i])));
         } else if (arg == "--max-tokens" && i + 1 < argc) {
             max_tokens = std::max(32, std::min(512, std::atoi(argv[++i])));
         } else if (arg == "--threads" && i + 1 < argc) {
@@ -342,7 +345,7 @@ int main(int argc, char **argv) {
     llama_sampler_chain_add(sampler, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.05f, 0.0f, 0.0f));
     llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
 
-    std::cout << "READY\n" << std::flush;
+    std::cout << "READY " << prefix_len << " " << n_ctx << "\n" << std::flush;
 
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -388,9 +391,12 @@ int main(int argc, char **argv) {
                 continue;
             }
 
-            int32_t cur_pos = c_prefix_len + static_cast<int32_t>(c_user_tokens.size());
-            std::string cleaned = generate_response(ctx, vocab, sampler, cur_pos, n_ctx, max_tokens);
-            std::cout << "OK " << base64_encode(cleaned) << "\n" << std::flush;
+            int32_t c_user_len = static_cast<int32_t>(c_user_tokens.size());
+            int32_t cur_pos = c_prefix_len + c_user_len;
+            int32_t gen_tokens = 0;
+            std::string cleaned = generate_response(ctx, vocab, sampler, cur_pos, n_ctx, max_tokens, gen_tokens);
+            std::cout << "OKM " << c_prefix_len << " " << c_user_len << " " << gen_tokens << " " << n_ctx << " "
+                      << base64_encode(cleaned) << "\n" << std::flush;
 
             // Immediately re-warm the default DISTILL system prompt into KV cache for fast next capture.
             llama_memory_seq_rm(llama_get_memory(ctx), 0, 0, -1);
@@ -435,9 +441,12 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        int32_t cur_pos = prefix_len + static_cast<int32_t>(user_tokens.size());
-        std::string cleaned = generate_response(ctx, vocab, sampler, cur_pos, n_ctx, max_tokens);
-        std::cout << "OK " << base64_encode(cleaned) << "\n" << std::flush;
+        int32_t user_len = static_cast<int32_t>(user_tokens.size());
+        int32_t cur_pos = prefix_len + user_len;
+        int32_t gen_tokens = 0;
+        std::string cleaned = generate_response(ctx, vocab, sampler, cur_pos, n_ctx, max_tokens, gen_tokens);
+        std::cout << "OKM " << prefix_len << " " << user_len << " " << gen_tokens << " " << n_ctx << " "
+                  << base64_encode(cleaned) << "\n" << std::flush;
     }
 
     // Clean teardown before immediate _exit(0) so ggml Metal global destructors never abort

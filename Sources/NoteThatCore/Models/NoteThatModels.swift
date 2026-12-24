@@ -506,6 +506,24 @@ public enum BoardFontStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    public func measuredHeadingLineHeight(size: CGFloat) -> CGFloat {
+        let f = pdfHeadingFont(size: size)
+        return ceil(f.ascender - f.descender + max(0, f.leading))
+    }
+
+    public func measuredBodyLineHeight(size: CGFloat) -> CGFloat {
+        let f = pdfBodyFont(size: size)
+        return ceil(f.ascender - f.descender + max(0, f.leading))
+    }
+
+    /// Computes a ruled-paper row height `R` that fits both single-line headings and body lines
+    /// cleanly for the current font family and scale so every wrapped line lands on a ruled row.
+    public func ruledRowHeight(bodySize: CGFloat, headingSize: CGFloat) -> CGFloat {
+        let bodyH = measuredBodyLineHeight(size: bodySize)
+        let headH = measuredHeadingLineHeight(size: headingSize)
+        return ceil(max(bodyH * 1.28, headH + 4))
+    }
+
     private static func safeSwiftUIFont(postScript: String, size: CGFloat, fallback: Font) -> Font {
         if NSFont(name: postScript, size: size) != nil {
             return .custom(postScript, size: size)
@@ -514,13 +532,89 @@ public enum BoardFontStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-// MARK: - Layout & Intelligence Options
+// MARK: - Layout, Grouping & Intelligence Options
 
 public enum NoteLayoutStyle: String, CaseIterable, Identifiable, Sendable {
     case cornell = "Cornell"
     case standard = "Standard"
 
     public var id: String { rawValue }
+}
+
+public enum HeadingGroupingMode: String, CaseIterable, Identifiable, Sendable {
+    case auto = "Auto (AI Chooses)"
+    case stayUntilNewTopic = "Stay Until New Topic"
+
+    public var id: String { rawValue }
+}
+
+public enum ContextCapacityPreset: String, CaseIterable, Identifiable, Sendable {
+    case auto = "Auto (Max)"
+    case k8 = "8K"
+    case k16 = "16K"
+    case k32 = "32K"
+
+    public var id: String { rawValue }
+
+    public func resolvedTokens(for tier: LLMQualityTier) -> Int {
+        if tier == .light {
+            return 4096
+        }
+        switch self {
+        case .k8: return 8192
+        case .k16: return 16384
+        case .k32: return 32768
+        case .auto:
+            let mem = ProcessInfo.processInfo.physicalMemory
+            if mem >= 24_000_000_000 { return 32768 }
+            if mem >= 14_000_000_000 { return 16384 }
+            return 8192
+        }
+    }
+
+    public func recommendedTranscriptChars(for tier: LLMQualityTier) -> Int {
+        let tokens = resolvedTokens(for: tier)
+        // Reserve ~1600 tokens for system prompt, board sections, and output; ~3.4 chars/token budget for speech.
+        let usable = max(1200, tokens - 1600)
+        return Int(Double(usable) * 3.4)
+    }
+}
+
+public struct ContextUsageMetrics: Equatable, Sendable {
+    public let systemTokens: Int
+    public let boardTokens: Int
+    public let transcriptTokens: Int
+    public let generatedTokens: Int
+    public let maxContextTokens: Int
+    public let isExactFromModel: Bool
+
+    public init(
+        systemTokens: Int = 0,
+        boardTokens: Int = 0,
+        transcriptTokens: Int = 0,
+        generatedTokens: Int = 0,
+        maxContextTokens: Int = 8192,
+        isExactFromModel: Bool = false
+    ) {
+        self.systemTokens = max(0, systemTokens)
+        self.boardTokens = max(0, boardTokens)
+        self.transcriptTokens = max(0, transcriptTokens)
+        self.generatedTokens = max(0, generatedTokens)
+        self.maxContextTokens = max(512, maxContextTokens)
+        self.isExactFromModel = isExactFromModel
+    }
+
+    public var usedTokens: Int {
+        systemTokens + boardTokens + transcriptTokens + generatedTokens
+    }
+
+    public var remainingTokens: Int {
+        max(0, maxContextTokens - usedTokens)
+    }
+
+    public var utilization: Double {
+        min(1.0, Double(usedTokens) / Double(max(1, maxContextTokens)))
+    }
 }
 
 public enum LLMQualityTier: String, CaseIterable, Identifiable, Sendable {
@@ -532,17 +626,17 @@ public enum LLMQualityTier: String, CaseIterable, Identifiable, Sendable {
 
     public var contextTokens: Int {
         switch self {
-        case .standard: return 2048
-        case .highQuality: return 4096
-        case .light: return 1024
+        case .standard: return 8192
+        case .highQuality: return 16384
+        case .light: return 4096
         }
     }
 
     public var recommendedTranscriptChars: Int {
         switch self {
-        case .standard: return 3600
-        case .highQuality: return 7200
-        case .light: return 2200
+        case .standard: return 22_000
+        case .highQuality: return 48_000
+        case .light: return 10_000
         }
     }
 
@@ -583,7 +677,7 @@ public enum ListeningState: Equatable, Sendable {
 
 public enum VoiceInteractionMode: Equatable, Sendable {
     case normal
-    case listeningForEdit(startedAt: Date)
+    case listeningForEdit(startedAt: Date, hasTrailingCandidate: Bool)
 }
 
 public enum TranscriptCommandKind: String, Equatable, Sendable {
@@ -591,6 +685,7 @@ public enum TranscriptCommandKind: String, Equatable, Sendable {
     case scrub = "SCRUB"
     case edit = "EDIT"
     case diagram = "DIAGRAM"
+    case newTopic = "TOPIC"
 }
 
 public struct LiveTranscriptEntry: Identifiable, Equatable, Sendable {

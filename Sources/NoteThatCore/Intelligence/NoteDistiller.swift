@@ -1,6 +1,28 @@
 import Foundation
 import FoundationModels
 
+public struct TokenTelemetry: Equatable, Sendable {
+    public let systemTokens: Int
+    public let userTokens: Int
+    public let generatedTokens: Int
+    public let maxContextTokens: Int
+    public let isExact: Bool
+
+    public init(
+        systemTokens: Int,
+        userTokens: Int,
+        generatedTokens: Int,
+        maxContextTokens: Int,
+        isExact: Bool
+    ) {
+        self.systemTokens = systemTokens
+        self.userTokens = userTokens
+        self.generatedTokens = generatedTokens
+        self.maxContextTokens = maxContextTokens
+        self.isExact = isExact
+    }
+}
+
 public enum DistilledAction: Equatable, Sendable {
     case newSection
     /// 1-based index into the current `existingSections` array.
@@ -16,6 +38,7 @@ public struct DistilledNoteResult: Equatable, Sendable {
     public let diagram: DiagramPlaceholder?
     public let engineUsed: String
     public let fallbackReason: String?
+    public let telemetry: TokenTelemetry?
 
     public init(
         action: DistilledAction = .newSection,
@@ -24,7 +47,8 @@ public struct DistilledNoteResult: Equatable, Sendable {
         differentiatedText: String = "",
         diagram: DiagramPlaceholder? = nil,
         engineUsed: String,
-        fallbackReason: String? = nil
+        fallbackReason: String? = nil,
+        telemetry: TokenTelemetry? = nil
     ) {
         self.action = action
         self.heading = heading
@@ -33,6 +57,7 @@ public struct DistilledNoteResult: Equatable, Sendable {
         self.diagram = diagram
         self.engineUsed = engineUsed
         self.fallbackReason = fallbackReason
+        self.telemetry = telemetry
     }
 }
 
@@ -46,6 +71,7 @@ public enum VoiceEditOperation: String, Equatable, Sendable {
     case deletePoint = "DELETE_POINT"
     case deleteHeading = "DELETE_HEADING"
     case movePoint = "MOVE_POINT"
+    case mergeSections = "MERGE_SECTIONS"
     case noChange = "NO_CHANGE"
 }
 
@@ -55,7 +81,7 @@ public struct VoiceEditResult: Equatable, Sendable {
     public let sectionIndex: Int?
     /// 1-based index into the target section's points; `nil` or `-1` means the last point.
     public let pointIndex: Int?
-    /// Destination 1-based section index for `MOVE_POINT`.
+    /// Destination 1-based section index for `MOVE_POINT` or `MERGE_SECTIONS`.
     public let targetSectionIndex: Int?
     public let heading: String
     public let pointText: String
@@ -63,6 +89,7 @@ public struct VoiceEditResult: Equatable, Sendable {
     public let diagram: DiagramPlaceholder?
     public let summaryMessage: String
     public let engineUsed: String
+    public let telemetry: TokenTelemetry?
 
     public init(
         operation: VoiceEditOperation,
@@ -74,7 +101,8 @@ public struct VoiceEditResult: Equatable, Sendable {
         differentiatedText: String = "",
         diagram: DiagramPlaceholder? = nil,
         summaryMessage: String = "",
-        engineUsed: String
+        engineUsed: String,
+        telemetry: TokenTelemetry? = nil
     ) {
         self.operation = operation
         self.sectionIndex = sectionIndex
@@ -86,76 +114,65 @@ public struct VoiceEditResult: Equatable, Sendable {
         self.diagram = diagram
         self.summaryMessage = summaryMessage
         self.engineUsed = engineUsed
+        self.telemetry = telemetry
     }
 }
 
-/// Multi-tier offline classroom note distiller & voice-edit planner:
-/// - `standard` (8 GB+ Macs): Embedded Qwen 3 4B Instruct (KV-cached Metal worker, ~0.8s/note)
-/// - `highQuality` (16 GB+ Macs): Expanded context + custom local GGUF support
-/// - `light` (Minimal RAM): macOS on-device Apple Foundation Models (0 MB extra app RAM)
+/// Multi-tier offline classroom note distiller, vocal drawing-space extractor, and voice-edit planner:
+/// - `standard` / `highQuality`: Crash-isolated Metal Qwen 3 4B (or custom GGUF) worker up to 32K context
+/// - `light`: macOS on-device Apple Foundation Models (0 MB extra app RAM)
 public actor NoteDistiller {
     public static func systemPrompt(for faithfulness: NoteFaithfulness) -> String {
         switch faithfulness {
         case .closeToMyWords:
             return """
-            You are a classroom Cornell-notes board scribe. Turn the single most recent point a teacher or student just made into clean structured fields.
+            You are a classroom Cornell-notes board scribe. Turn the speaker's explicit new point into clean structured fields.
 
-            Stay close to the speaker's own words and phrasing. Remove filler words ("um", "like", "okay class"), student names, side banter, and "note that".
-
-            If the point belongs under an existing board heading listed under "Current board sections", use ACTION: APPEND <number>.
-            Only use ACTION: NEW when the point starts a new topic/question/heading not yet on the board.
-            If this exact point is already captured on the board with no new information, reply ACTION: NONE.
-
-            If the teacher asks students to leave blank space to draw, sketch, or create a chart/diagram/graph/picture themselves, set DIAGRAM to SQUARE, RECTANGLE, or CIRCLE and put what they should draw in DIAGRAM_LABEL.
-
-            Always write a SIMPLE line: a very short, plain 4 to 10 word version of the point so slower writers or learners with developing English can copy the core idea quickly.
+            Critical rules:
+            1. ALWAYS capture the explicit point in "Newest speech since last note" (or right after "note that"), EVEN IF it sounds off-topic, casual, humorous, surprising, or names a person. Never refuse or filter an explicit "note that" instruction, and NEVER re-capture an older sentence from "Earlier conversation background" instead of the new remark.
+            2. Stay close to the speaker's own words. Remove only filler ("um", "like", "yeah"), banter, and the trigger phrase itself ("note that").
+            3. Prefer keeping related points together! Always compare against "Recent active headings (prior two)" and the full board list. Use ACTION: APPEND <number> whenever the new point fits either recent heading or another listed heading. Only use ACTION: NEW when the topic clearly changes or the prompt says to start a new heading.
+            4. If the prompt specifies "MANDATORY ACTION: APPEND <n>" or "MANDATORY ACTION: NEW", obey it strictly.
+            5. Only write SIMPLE when the point is longer than about 7 words or uses complex phrasing and can be genuinely shortened for slower writers. If the point is already short and simple—or SIMPLE would repeat the same words—write SIMPLE: NONE.
+            6. If the speaker asks students to leave blank space to draw, sketch, chart, or visualise something themselves, set DIAGRAM to SQUARE, RECTANGLE, or CIRCLE and put a concise instruction in DIAGRAM_LABEL.
+            7. Only return ACTION: NONE if the newest speech contains literally zero new remark beyond repeating an already-written point word for word.
 
             Reply with ONLY these plain lines ending with END:
             ACTION: APPEND <section_number> | NEW | NONE
             HEADING: <Title Case heading if NEW, else NONE>
             POINT: <clean note point using the speaker's words, or NONE>
-            SIMPLE: <short 4 to 10 word version of the point, or NONE>
+            SIMPLE: <genuinely shorter 4-8 word version if needed, else NONE>
             DIAGRAM: <SQUARE | RECTANGLE | CIRCLE | NONE>
             DIAGRAM_LABEL: <what students should draw, or NONE>
             END
 
             Examples:
-            Board: [1] English Crown Began in 1066 — William the Conqueror conquered England.
-            Speech: "Okay let's put a vocab word on the board. A conqueror is a person who takes control of land by force."
-            ACTION: NEW
-            HEADING: Vocabulary
-            POINT: Conqueror: a person who takes control of land by force.
-            SIMPLE: Conqueror = takes land by force.
-            DIAGRAM: NONE
-            DIAGRAM_LABEL: NONE
-            END
-
-            Board: [1] English Crown Began in 1066 — William the Conqueror conquered England. [2] Vocabulary — Conqueror: a person who takes control of land by force.
-            Speech: "Another vocab word—a monarch is a king or queen who rules a kingdom."
-            ACTION: APPEND 2
-            HEADING: NONE
-            POINT: Monarch: a king or queen who rules a kingdom.
-            SIMPLE: Monarch = king or queen ruler.
-            DIAGRAM: NONE
-            DIAGRAM_LABEL: NONE
-            END
-
-            Board: [1] Monetary Policy — Higher interest rates slow down borrowing.
-            Speech: "Leave a rectangle box here to draw a chart of inflation over time."
+            Board: [1] Solar System — Planets orbit the Sun due to gravity.
+            Newest speech: "Mars is called the red planet because of iron oxide dust on its surface."
             ACTION: APPEND 1
             HEADING: NONE
-            POINT: NONE
-            SIMPLE: Draw inflation chart in box.
-            DIAGRAM: RECTANGLE
-            DIAGRAM_LABEL: Chart of inflation over time
+            POINT: Mars is called the red planet because of iron oxide dust on its surface.
+            SIMPLE: Mars is red from iron oxide dust.
+            DIAGRAM: NONE
+            DIAGRAM_LABEL: NONE
             END
 
-            Board: [1] English Crown Began in 1066 — William the Conqueror conquered England.
-            Speech: "Again, William the Conqueror conquered England in 1066."
-            ACTION: NONE
+            Board: [1] Solar System — Planets orbit the Sun due to gravity.
+            Newest speech: "Earth has one moon."
+            ACTION: APPEND 1
             HEADING: NONE
-            POINT: NONE
+            POINT: Earth has one moon.
             SIMPLE: NONE
+            DIAGRAM: NONE
+            DIAGRAM_LABEL: NONE
+            END
+
+            Board: [1] Solar System — Planets orbit the Sun due to gravity.
+            Newest speech: "Now let's talk about photosynthesis. Plants use sunlight, water, and carbon dioxide to make glucose."
+            ACTION: NEW
+            HEADING: Photosynthesis
+            POINT: Plants use sunlight, water, and carbon dioxide to make glucose.
+            SIMPLE: Sunlight + water + CO2 make glucose.
             DIAGRAM: NONE
             DIAGRAM_LABEL: NONE
             END
@@ -163,17 +180,18 @@ public actor NoteDistiller {
 
         case .conciseSummary:
             return """
-            You are a classroom Cornell-notes board scribe. Distill ONLY the single most recent substantive point into structured plain lines.
+            You are a classroom Cornell-notes board scribe. Distill the speaker's explicit new point into crisp structured plain lines.
 
-            Group under an existing board section using ACTION: APPEND <number> when it clearly fits; use ACTION: NEW for a new topic/question; use ACTION: NONE if the point is already on the board with no new detail.
-            If the teacher asks students to leave blank space to draw/sketch a chart, graph, or picture, set DIAGRAM to SQUARE, RECTANGLE, or CIRCLE and put the instruction in DIAGRAM_LABEL.
-            Always include SIMPLE: an ultra-concise 4 to 10 word version for slower writers.
+            1. ALWAYS capture what is in "Newest speech since last note" (or after "note that"), even if casual, off-topic, humorous, or naming someone. Never re-capture an older point from background context instead.
+            2. Prefer ACTION: APPEND <number> whenever the point connects to either of the prior two headings (or any listed heading). Use ACTION: NEW only when the topic genuinely shifts or the prompt forces NEW.
+            3. Write SIMPLE: only when the point is longer than about 7 words and can be genuinely simplified for slower writers; otherwise SIMPLE: NONE.
+            4. If the teacher asks students to leave blank space to draw/chart/sketch something, set DIAGRAM to SQUARE, RECTANGLE, or CIRCLE and put the instruction in DIAGRAM_LABEL.
 
             Reply with ONLY these plain lines ending with END:
             ACTION: APPEND <section_number> | NEW | NONE
             HEADING: <3 to 7 word Title Case heading if NEW, else NONE>
             POINT: <one crisp accurate sentence, or NONE>
-            SIMPLE: <4 to 10 word simplified core idea, or NONE>
+            SIMPLE: <shorter 4-8 word version if needed, else NONE>
             DIAGRAM: <SQUARE | RECTANGLE | CIRCLE | NONE>
             DIAGRAM_LABEL: <what students should draw, or NONE>
             END
@@ -185,29 +203,52 @@ public actor NoteDistiller {
         switch faithfulness {
         case .closeToMyWords:
             return """
-            Clean up the newest classroom point for Cornell notes. Stay close to the speaker's own words and remove filler/banter/"note that".
+            Capture the speaker's explicit new point for Cornell notes in their own words. Never ignore an explicit "note that" even if casual or off-topic. Prefer ACTION: APPEND <number> to either recent heading rather than starting a new heading unnecessarily. Only write SIMPLE when genuinely shorter than POINT; otherwise SIMPLE: NONE.
             Reply with ONLY these lines ending with END:
             ACTION: APPEND <number> | NEW | NONE
             HEADING: Title Case heading if NEW, else NONE
             POINT: clean note point in speaker's words, or NONE
-            SIMPLE: short 4 to 10 word version for slower writers, or NONE
+            SIMPLE: shorter 4-8 word version if needed, else NONE
             DIAGRAM: SQUARE | RECTANGLE | CIRCLE | NONE
             DIAGRAM_LABEL: drawing prompt, or NONE
             END
             """
         case .conciseSummary:
             return """
-            Distill the newest classroom point for Cornell notes concisely. Group under an existing section if appropriate, or return NONE if already captured.
+            Distill the speaker's explicit new point concisely for Cornell notes. Never ignore an explicit "note that". Prefer ACTION: APPEND <number> to either recent heading. Write SIMPLE only when genuinely shorter than POINT; otherwise SIMPLE: NONE.
             Reply with ONLY these lines ending with END:
             ACTION: APPEND <number> | NEW | NONE
             HEADING: 3 to 7 word Title Case heading if NEW, else NONE
             POINT: concise accurate sentence, or NONE
-            SIMPLE: short 4 to 10 word version for slower writers, or NONE
+            SIMPLE: shorter 4-8 word version if needed, else NONE
             DIAGRAM: SQUARE | RECTANGLE | CIRCLE | NONE
             DIAGRAM_LABEL: drawing prompt, or NONE
             END
             """
         }
+    }
+
+    public static func drawSystemPrompt() -> String {
+        """
+        You create a blank drawing-space placeholder for a classroom Cornell-notes board so students draw the visual themselves.
+
+        Pick the best shape from what the teacher described:
+        - SQUARE (1:1 box: face, atom, cell, chart, icon, diagram)
+        - RECTANGLE (wide box: timeline, side profile of a building, graph over time, landscape, process flow)
+        - CIRCLE (cycle, Venn/pie chart, planet, globe, ring diagram)
+
+        Keep DIAGRAM_LABEL concise, clear, and student-facing (e.g. "Side profile of a Gothic cathedral", "Chart of inflation over time").
+        Write SIMPLE only if DIAGRAM_LABEL is long/detailed (more than ~7 words) and can be genuinely shortened for slower writers; otherwise write SIMPLE: NONE.
+        Prefer ACTION: APPEND <number> to put the drawing space under an active heading unless it clearly starts a brand-new topic.
+
+        Reply with ONLY these plain lines ending with END:
+        ACTION: APPEND <section_number> | NEW
+        HEADING: <Title Case heading if NEW, else NONE>
+        DIAGRAM: <SQUARE | RECTANGLE | CIRCLE>
+        DIAGRAM_LABEL: <concise instruction inside the shape>
+        SIMPLE: <shorter summary ONLY if needed, else NONE>
+        END
+        """
     }
 
     public static func editSystemPrompt() -> String {
@@ -216,16 +257,17 @@ public actor NoteDistiller {
         Read the numbered board sections and points ([1], [1.1], [1.2], [2], ...), then output the single best edit command.
 
         Valid OP values:
-        - UPDATE_HEADING (change a section heading)
+        - UPDATE_HEADING (rename a section heading)
         - UPDATE_POINT (rewrite a specific bullet point)
-        - UPDATE_SECTION (change both heading and a point)
+        - UPDATE_SECTION (change both a heading and a point)
         - ADD_POINT (add a manual point under an existing section)
         - ADD_HEADING (add a new heading and optional point)
         - ADD_DIAGRAM (add a drawing space placeholder: SQUARE, RECTANGLE, or CIRCLE)
         - DELETE_POINT (remove one bullet point)
         - DELETE_HEADING (remove an entire section)
-        - MOVE_POINT (move a point to TARGET_SECTION)
-        - NO_CHANGE (if the instruction is unclear or cancelled)
+        - MOVE_POINT (move a point from SECTION to TARGET_SECTION)
+        - MERGE_SECTIONS (combine all points from SECTION into TARGET_SECTION and delete SECTION)
+        - NO_CHANGE (only if cancelled or completely unclear)
 
         Use LAST when referring to the most recent section or point.
         Reply with ONLY these plain lines ending with END:
@@ -235,10 +277,81 @@ public actor NoteDistiller {
         TARGET_SECTION: <number | NONE>
         HEADING: <new heading text | NONE>
         POINT: <new point text | NONE>
-        SIMPLE: <short 4 to 10 word version | NONE>
+        SIMPLE: <shorter 4-8 word summary ONLY if needed, else NONE>
         DIAGRAM: <SQUARE | RECTANGLE | CIRCLE | NONE>
         DIAGRAM_LABEL: <drawing caption | NONE>
-        MESSAGE: <short 2 to 5 word confirmation, e.g. Updated heading>
+        MESSAGE: <short 2 to 5 word confirmation>
+        END
+
+        Examples:
+        Board: [1] Ancient Rome — [1.1] Roads connected the empire. [2] Empire Facts — [2.1] Aqueducts carried water.
+        Instruction: "combine them under the same heading"
+        OP: MERGE_SECTIONS
+        SECTION: 2
+        POINT_INDEX: NONE
+        TARGET_SECTION: 1
+        HEADING: NONE
+        POINT: NONE
+        SIMPLE: NONE
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        MESSAGE: Combined under heading #1
+        END
+
+        Board: [1] Lesson Intro — [1.1] Water boils at 100 degrees.
+        Instruction: "change the heading to States of Matter"
+        OP: UPDATE_HEADING
+        SECTION: 1
+        POINT_INDEX: NONE
+        TARGET_SECTION: NONE
+        HEADING: States of Matter
+        POINT: NONE
+        SIMPLE: NONE
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        MESSAGE: Updated heading
+        END
+
+        Board: [1] Ecosystems — [1.1] Plants make glucose. [1.2] Animals eat plants.
+        Instruction: "change the second point to Consumers get energy by eating plants or animals."
+        OP: UPDATE_POINT
+        SECTION: 1
+        POINT_INDEX: 2
+        TARGET_SECTION: NONE
+        HEADING: NONE
+        POINT: Consumers get energy by eating plants or animals.
+        SIMPLE: Consumers eat plants or animals.
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        MESSAGE: Updated point
+        END
+
+        Board: [1] Ecosystems — [1.1] Plants make glucose. [1.2] Oops extra note.
+        Instruction: "remove the last point"
+        OP: DELETE_POINT
+        SECTION: LAST
+        POINT_INDEX: LAST
+        TARGET_SECTION: NONE
+        HEADING: NONE
+        POINT: NONE
+        SIMPLE: NONE
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        MESSAGE: Removed point
+        END
+
+        Board: [1] Ecosystems — [1.1] Plants make glucose.
+        Instruction: "add a point that decomposers break down dead matter"
+        OP: ADD_POINT
+        SECTION: 1
+        POINT_INDEX: NONE
+        TARGET_SECTION: NONE
+        HEADING: NONE
+        POINT: Decomposers break down dead matter.
+        SIMPLE: NONE
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        MESSAGE: Added point
         END
         """
     }
@@ -252,6 +365,7 @@ public actor NoteDistiller {
 
     private var currentTier: LLMQualityTier = LLMQualityTier.recommendedForCurrentMac()
     private var currentFaithfulness: NoteFaithfulness = .closeToMyWords
+    private var currentContextTokens: Int = 8192
     private var customModelURL: URL?
 
     public init() {}
@@ -259,10 +373,12 @@ public actor NoteDistiller {
     public func configure(
         tier: LLMQualityTier,
         faithfulness: NoteFaithfulness = .closeToMyWords,
+        contextTokens: Int? = nil,
         customModelURL: URL?
     ) async -> IntelligenceEngineStatus {
         self.currentTier = tier
         self.currentFaithfulness = faithfulness
+        self.currentContextTokens = contextTokens ?? tier.contextTokens
         self.customModelURL = customModelURL
 
         switch tier {
@@ -280,7 +396,7 @@ public actor NoteDistiller {
                 do {
                     try await worker.start(
                         modelURL: modelURL,
-                        contextTokens: tier.contextTokens,
+                        contextTokens: currentContextTokens,
                         systemPrompt: Self.systemPrompt(for: faithfulness)
                     )
                     let name = await worker.loadedModelDisplayName ?? modelURL.deletingPathExtension().lastPathComponent
@@ -301,40 +417,58 @@ public actor NoteDistiller {
         }
     }
 
+    public func currentContextMetricsSnapshot() async -> (systemTokens: Int, maxContextTokens: Int) {
+        let sys = await worker.lastSystemPromptTokens
+        let ctx = await worker.activeContextTokens
+        if sys > 0 {
+            return (sys, ctx)
+        }
+        return (max(180, Self.systemPrompt(for: currentFaithfulness).count / 4), currentContextTokens)
+    }
+
     public func shutdown() async {
         await worker.stop()
         prewarmedAppleSession = nil
     }
 
-    /// Primary Cornell multi-point distillation call.
+    /// Primary Cornell multi-point distillation call separating earlier background context from the newest explicit point.
     public func distill(
+        earlierContext: String = "",
         recentTranscript: String,
         highlightedAfterPhrase: String = "",
         existingSections: [ClassroomNote] = [],
-        lessonTitle: String = ""
+        lessonTitle: String = "",
+        forceAppendToLastSection: Bool = false,
+        forceNewHeading: Bool = false,
+        maxTranscriptChars: Int? = nil
     ) async -> DistilledNoteResult {
-        let cleanedTranscript = recentTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedEarlier = earlierContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedRecent = recentTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedHighlight = highlightedAfterPhrase.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let combinedSource = [cleanedTranscript, cleanedHighlight]
+        let combinedSource = [cleanedEarlier, cleanedRecent, cleanedHighlight]
             .filter { !$0.isEmpty }
             .joined(separator: " ")
 
         guard !combinedSource.isEmpty else {
             return DistilledNoteResult(
-                action: .newSection,
+                action: forceNewHeading ? .newSection : .newSection,
                 heading: "New Heading",
                 takeaway: "",
                 engineUsed: "Empty"
             )
         }
 
+        let effectiveMaxChars = maxTranscriptChars ?? currentTier.recommendedTranscriptChars
         let userPrompt = buildUserPrompt(
-            recentTranscript: cleanedTranscript,
+            earlierContext: cleanedEarlier,
+            recentTranscript: cleanedRecent,
             highlightedAfterPhrase: cleanedHighlight,
             existingSections: existingSections,
             lessonTitle: lessonTitle,
-            maxChars: currentTier.recommendedTranscriptChars
+            forceAppendToLastSection: forceAppendToLastSection,
+            forceNewHeading: forceNewHeading,
+            maxChars: effectiveMaxChars
         )
 
         if currentTier != .light,
@@ -343,48 +477,78 @@ public actor NoteDistiller {
                 if !(await worker.isRunning) {
                     try await worker.start(
                         modelURL: modelURL,
-                        contextTokens: currentTier.contextTokens,
+                        contextTokens: currentContextTokens,
                         systemPrompt: Self.systemPrompt(for: currentFaithfulness)
                     )
                 }
-                let raw = try await worker.distill(userPrompt: userPrompt)
-                let parsed = Self.parseStructuredCapture(raw)
+                let response = try await worker.distillWithMetrics(userPrompt: userPrompt)
+                let telemetry = TokenTelemetry(
+                    systemTokens: response.systemTokens,
+                    userTokens: response.userTokens,
+                    generatedTokens: response.generatedTokens,
+                    maxContextTokens: response.maxContextTokens,
+                    isExact: true
+                )
+                let parsed = Self.parseStructuredCapture(response.text)
                 let name = await worker.loadedModelDisplayName ?? "Local LLM"
-                if parsed.action == .noChange {
+
+                if parsed.action == .noChange && !forceNewHeading && cleanedHighlight.isEmpty && cleanedRecent.isEmpty {
                     return DistilledNoteResult(
                         action: .noChange,
                         heading: "",
                         takeaway: "",
-                        engineUsed: name
+                        engineUsed: name,
+                        telemetry: telemetry
                     )
                 }
+
                 if !parsed.heading.isEmpty || !parsed.point.isEmpty || parsed.diagram != nil {
-                    let safeAction = Self.validateAction(parsed.action, sectionCount: existingSections.count)
-                    let diff = parsed.differentiated.isEmpty
-                        ? Self.compactDifferentiated(from: parsed.diagram?.label ?? (parsed.point.isEmpty ? parsed.heading : parsed.point))
-                        : parsed.differentiated
+                    let safeAction = Self.applyActionConstraints(
+                        parsed.action,
+                        sectionCount: existingSections.count,
+                        forceAppendToLastSection: forceAppendToLastSection,
+                        forceNewHeading: forceNewHeading
+                    )
+                    let originalText = parsed.diagram?.label ?? (parsed.point.isEmpty ? parsed.heading : parsed.point)
+                    let filteredDiff = Self.contextualDifferentiated(
+                        simple: parsed.differentiated,
+                        original: originalText,
+                        isDiagram: parsed.diagram != nil
+                    )
+                    let resolvedHeading = parsed.heading.isEmpty && safeAction == .newSection
+                        ? Self.fallbackHeadingFrom(text: originalText)
+                        : parsed.heading
                     return DistilledNoteResult(
                         action: safeAction,
-                        heading: parsed.heading.isEmpty && safeAction == .newSection ? "Classroom Point" : parsed.heading,
+                        heading: resolvedHeading,
                         takeaway: parsed.point,
-                        differentiatedText: diff,
+                        differentiatedText: filteredDiff,
                         diagram: parsed.diagram,
-                        engineUsed: name
+                        engineUsed: name,
+                        telemetry: telemetry
                     )
                 }
             } catch {
                 if let appleResult = await distillWithAppleFoundationModels(
                     userPrompt: userPrompt,
-                    sectionCount: existingSections.count
+                    sectionCount: existingSections.count,
+                    forceAppendToLastSection: forceAppendToLastSection,
+                    forceNewHeading: forceNewHeading
                 ) {
                     return appleResult
                 }
                 let fb = Self.heuristicFallback(
-                    recentTranscript: cleanedTranscript,
+                    recentTranscript: !cleanedRecent.isEmpty ? cleanedRecent : cleanedEarlier,
                     highlightedAfterPhrase: cleanedHighlight
                 )
+                let safeAction = Self.applyActionConstraints(
+                    fb.action,
+                    sectionCount: existingSections.count,
+                    forceAppendToLastSection: forceAppendToLastSection,
+                    forceNewHeading: forceNewHeading
+                )
                 return DistilledNoteResult(
-                    action: fb.action,
+                    action: safeAction,
                     heading: fb.heading,
                     takeaway: fb.takeaway,
                     differentiatedText: fb.differentiatedText,
@@ -397,14 +561,30 @@ public actor NoteDistiller {
 
         if let appleResult = await distillWithAppleFoundationModels(
             userPrompt: userPrompt,
-            sectionCount: existingSections.count
+            sectionCount: existingSections.count,
+            forceAppendToLastSection: forceAppendToLastSection,
+            forceNewHeading: forceNewHeading
         ) {
             return appleResult
         }
 
-        return Self.heuristicFallback(
-            recentTranscript: cleanedTranscript,
+        let fb = Self.heuristicFallback(
+            recentTranscript: !cleanedRecent.isEmpty ? cleanedRecent : cleanedEarlier,
             highlightedAfterPhrase: cleanedHighlight
+        )
+        let safeAction = Self.applyActionConstraints(
+            fb.action,
+            sectionCount: existingSections.count,
+            forceAppendToLastSection: forceAppendToLastSection,
+            forceNewHeading: forceNewHeading
+        )
+        return DistilledNoteResult(
+            action: safeAction,
+            heading: fb.heading,
+            takeaway: fb.takeaway,
+            differentiatedText: fb.differentiatedText,
+            diagram: fb.diagram,
+            engineUsed: fb.engineUsed
         )
     }
 
@@ -417,10 +597,138 @@ public actor NoteDistiller {
     ) async -> DistilledNoteResult {
         let sections = existingHeadings.map { ClassroomNote(heading: $0) }
         return await distill(
+            earlierContext: "",
             recentTranscript: recentTranscript,
             highlightedAfterPhrase: highlightedAfterPhrase,
             existingSections: sections,
             lessonTitle: lessonTitle
+        )
+    }
+
+    /// Dedicated vocal drawing-space distillation ("draw that").
+    public func distillDrawSpace(
+        earlierContext: String = "",
+        recentTranscript: String,
+        highlightedAfterPhrase: String = "",
+        existingSections: [ClassroomNote] = [],
+        lessonTitle: String = "",
+        forceAppendToLastSection: Bool = false,
+        maxTranscriptChars: Int? = nil
+    ) async -> DistilledNoteResult {
+        let cleanedSource = [recentTranscript, highlightedAfterPhrase]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        let userPrompt = buildUserPrompt(
+            earlierContext: earlierContext.trimmingCharacters(in: .whitespacesAndNewlines),
+            recentTranscript: recentTranscript.trimmingCharacters(in: .whitespacesAndNewlines),
+            highlightedAfterPhrase: highlightedAfterPhrase.trimmingCharacters(in: .whitespacesAndNewlines),
+            existingSections: existingSections,
+            lessonTitle: lessonTitle,
+            forceAppendToLastSection: forceAppendToLastSection,
+            forceNewHeading: false,
+            maxChars: min(4000, maxTranscriptChars ?? currentTier.recommendedTranscriptChars)
+        )
+
+        if currentTier != .light,
+           let modelURL = effectiveGGUFModelURL(tier: currentTier, customURL: customModelURL) {
+            do {
+                if !(await worker.isRunning) {
+                    try await worker.start(
+                        modelURL: modelURL,
+                        contextTokens: currentContextTokens,
+                        systemPrompt: Self.systemPrompt(for: currentFaithfulness)
+                    )
+                }
+                let response = try await worker.runCustomWithMetrics(
+                    systemPrompt: Self.drawSystemPrompt(),
+                    userPrompt: userPrompt
+                )
+                let telemetry = TokenTelemetry(
+                    systemTokens: response.systemTokens,
+                    userTokens: response.userTokens,
+                    generatedTokens: response.generatedTokens,
+                    maxContextTokens: response.maxContextTokens,
+                    isExact: true
+                )
+                let parsed = Self.parseStructuredCapture(response.text)
+                let name = await worker.loadedModelDisplayName ?? "Local LLM"
+                let diagram = parsed.diagram ?? Self.detectDiagramHint(in: cleanedSource) ?? DiagramPlaceholder(
+                    shape: .rectangle,
+                    label: cleanedSource.isEmpty ? "Draw your diagram here" : cleanedSource
+                )
+                let safeAction = Self.applyActionConstraints(
+                    parsed.action == .noChange ? (existingSections.isEmpty ? .newSection : .appendToSection(existingSections.count)) : parsed.action,
+                    sectionCount: existingSections.count,
+                    forceAppendToLastSection: forceAppendToLastSection,
+                    forceNewHeading: false
+                )
+                let filteredDiff = Self.contextualDifferentiated(
+                    simple: parsed.differentiated,
+                    original: diagram.label,
+                    isDiagram: true
+                )
+                return DistilledNoteResult(
+                    action: safeAction,
+                    heading: parsed.heading.isEmpty ? "Drawing Activity" : parsed.heading,
+                    takeaway: "",
+                    differentiatedText: filteredDiff,
+                    diagram: diagram,
+                    engineUsed: name,
+                    telemetry: telemetry
+                )
+            } catch {
+                // Fall through to Apple Foundation Models or heuristic
+            }
+        }
+
+        if appleModel.isAvailable {
+            let session = LanguageModelSession(
+                model: appleModel,
+                instructions: Self.drawSystemPrompt()
+            )
+            let options = GenerationOptions(temperature: 0.0, maximumResponseTokens: 160)
+            if let resp = try? await session.respond(to: userPrompt, options: options) {
+                let parsed = Self.parseStructuredCapture(resp.content)
+                let diagram = parsed.diagram ?? Self.detectDiagramHint(in: cleanedSource) ?? DiagramPlaceholder(
+                    shape: .rectangle,
+                    label: cleanedSource.isEmpty ? "Draw your diagram here" : cleanedSource
+                )
+                let safeAction = Self.applyActionConstraints(
+                    parsed.action == .noChange ? (existingSections.isEmpty ? .newSection : .appendToSection(existingSections.count)) : parsed.action,
+                    sectionCount: existingSections.count,
+                    forceAppendToLastSection: forceAppendToLastSection,
+                    forceNewHeading: false
+                )
+                let filteredDiff = Self.contextualDifferentiated(
+                    simple: parsed.differentiated,
+                    original: diagram.label,
+                    isDiagram: true
+                )
+                return DistilledNoteResult(
+                    action: safeAction,
+                    heading: parsed.heading.isEmpty ? "Drawing Activity" : parsed.heading,
+                    takeaway: "",
+                    differentiatedText: filteredDiff,
+                    diagram: diagram,
+                    engineUsed: "Apple Foundation Models"
+                )
+            }
+        }
+
+        let diagram = Self.detectDiagramHint(in: cleanedSource) ?? DiagramPlaceholder(
+            shape: .rectangle,
+            label: cleanedSource.isEmpty ? "Draw your diagram here" : cleanedSource
+        )
+        let action: DistilledAction = existingSections.isEmpty ? .newSection : .appendToSection(existingSections.count)
+        return DistilledNoteResult(
+            action: action,
+            heading: "Drawing Activity",
+            takeaway: "",
+            differentiatedText: "",
+            diagram: diagram,
+            engineUsed: "Fallback"
         )
     }
 
@@ -453,19 +761,44 @@ public actor NoteDistiller {
                 if !(await worker.isRunning) {
                     try await worker.start(
                         modelURL: modelURL,
-                        contextTokens: currentTier.contextTokens,
+                        contextTokens: currentContextTokens,
                         systemPrompt: Self.systemPrompt(for: currentFaithfulness)
                     )
                 }
-                let raw = try await worker.runCustom(
+                let response = try await worker.runCustomWithMetrics(
                     systemPrompt: Self.editSystemPrompt(),
                     userPrompt: userPrompt
                 )
+                let telemetry = TokenTelemetry(
+                    systemTokens: response.systemTokens,
+                    userTokens: response.userTokens,
+                    generatedTokens: response.generatedTokens,
+                    maxContextTokens: response.maxContextTokens,
+                    isExact: true
+                )
                 let name = await worker.loadedModelDisplayName ?? "Local LLM"
-                let parsed = Self.parseEditResponse(raw, engineUsed: name)
-                if parsed.operation != .noChange || !raw.isEmpty {
+                let parsed = Self.parseEditResponse(response.text, engineUsed: name, telemetry: telemetry)
+                if parsed.operation != .noChange {
                     return parsed
                 }
+                // Try heuristic fallback if the model returned NO_CHANGE on a clear verbal command
+                let fb = Self.heuristicEditFallback(instruction: cleanedInstruction, currentSections: currentSections)
+                if fb.operation != .noChange {
+                    return VoiceEditResult(
+                        operation: fb.operation,
+                        sectionIndex: fb.sectionIndex,
+                        pointIndex: fb.pointIndex,
+                        targetSectionIndex: fb.targetSectionIndex,
+                        heading: fb.heading,
+                        pointText: fb.pointText,
+                        differentiatedText: fb.differentiatedText,
+                        diagram: fb.diagram,
+                        summaryMessage: fb.summaryMessage,
+                        engineUsed: fb.engineUsed,
+                        telemetry: telemetry
+                    )
+                }
+                return parsed
             } catch {
                 if let appleEdit = await editWithAppleFoundationModels(userPrompt: userPrompt) {
                     return appleEdit
@@ -502,7 +835,9 @@ public actor NoteDistiller {
 
     private func distillWithAppleFoundationModels(
         userPrompt: String,
-        sectionCount: Int
+        sectionCount: Int,
+        forceAppendToLastSection: Bool,
+        forceNewHeading: Bool
     ) async -> DistilledNoteResult? {
         guard appleModel.isAvailable else { return nil }
         let session = prewarmedAppleSession ?? LanguageModelSession(
@@ -531,7 +866,7 @@ public actor NoteDistiller {
         }
 
         let parsed = Self.parseStructuredCapture(response.content)
-        if parsed.action == .noChange {
+        if parsed.action == .noChange && !forceNewHeading {
             return DistilledNoteResult(
                 action: .noChange,
                 heading: "",
@@ -540,13 +875,21 @@ public actor NoteDistiller {
             )
         }
         guard !parsed.heading.isEmpty || !parsed.point.isEmpty || parsed.diagram != nil else { return nil }
-        let safeAction = Self.validateAction(parsed.action, sectionCount: sectionCount)
-        let diff = parsed.differentiated.isEmpty
-            ? Self.compactDifferentiated(from: parsed.diagram?.label ?? (parsed.point.isEmpty ? parsed.heading : parsed.point))
-            : parsed.differentiated
+        let safeAction = Self.applyActionConstraints(
+            parsed.action,
+            sectionCount: sectionCount,
+            forceAppendToLastSection: forceAppendToLastSection,
+            forceNewHeading: forceNewHeading
+        )
+        let original = parsed.diagram?.label ?? (parsed.point.isEmpty ? parsed.heading : parsed.point)
+        let diff = Self.contextualDifferentiated(
+            simple: parsed.differentiated,
+            original: original,
+            isDiagram: parsed.diagram != nil
+        )
         return DistilledNoteResult(
             action: safeAction,
-            heading: parsed.heading.isEmpty && safeAction == .newSection ? "Classroom Point" : parsed.heading,
+            heading: parsed.heading.isEmpty && safeAction == .newSection ? Self.fallbackHeadingFrom(text: original) : parsed.heading,
             takeaway: parsed.point,
             differentiatedText: diff,
             diagram: parsed.diagram,
@@ -562,7 +905,7 @@ public actor NoteDistiller {
         )
         let options = GenerationOptions(
             temperature: 0.0,
-            maximumResponseTokens: 180
+            maximumResponseTokens: 200
         )
         guard let response = try? await session.respond(to: userPrompt, options: options) else {
             return nil
@@ -571,21 +914,32 @@ public actor NoteDistiller {
     }
 
     private func buildUserPrompt(
+        earlierContext: String,
         recentTranscript: String,
         highlightedAfterPhrase: String,
         existingSections: [ClassroomNote],
         lessonTitle: String,
+        forceAppendToLastSection: Bool,
+        forceNewHeading: Bool,
         maxChars: Int
     ) -> String {
         var parts: [String] = []
         let trimmedTitle = lessonTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedTitle.isEmpty && !trimmedTitle.hasPrefix("Lesson Notes") {
+        if !trimmedTitle.isEmpty && !trimmedTitle.contains("Lesson Notes") {
             parts.append("Lesson: \(trimmedTitle)")
         }
 
         if !existingSections.isEmpty {
-            let formatted = existingSections.enumerated().suffix(12).map { index, section -> String in
-                let pts = section.points.suffix(3).map { pt -> String in
+            // Explicitly highlight the prior two headings so the model reliably groups related points!
+            let total = existingSections.count
+            let recentIndices = max(0, total - 2)..<total
+            let priorTwoSummary = recentIndices.map { i in
+                "[\(i + 1)] \(existingSections[i].heading)"
+            }.joined(separator: "  |  ")
+            parts.append("Recent active headings (prior two): \(priorTwoSummary)")
+
+            let formatted = existingSections.enumerated().map { index, section -> String in
+                let pts = section.points.suffix(4).map { pt -> String in
                     if let d = pt.diagram {
                         return "[\(d.shape.rawValue) box: \(d.label)]"
                     }
@@ -601,14 +955,29 @@ public actor NoteDistiller {
             parts.append("Current board sections: (empty)")
         }
 
+        if forceNewHeading {
+            parts.append("MANDATORY ACTION: NEW (the teacher asked to start a new heading).")
+        } else if forceAppendToLastSection && !existingSections.isEmpty {
+            parts.append("MANDATORY ACTION: APPEND \(existingSections.count) (stay under current heading until teacher starts a new topic).")
+        }
+
+        if !earlierContext.isEmpty {
+            let earlierBudget = max(400, Int(Double(maxChars) * 0.65))
+            let clippedEarlier = earlierContext.count > earlierBudget
+                ? String(earlierContext.suffix(earlierBudget))
+                : earlierContext
+            parts.append("Earlier conversation background (context ONLY — do NOT re-capture):\n\"\(clippedEarlier)\"")
+        }
+
         if !recentTranscript.isEmpty {
-            let clipped = recentTranscript.count > maxChars
+            let clippedRecent = recentTranscript.count > maxChars
                 ? String(recentTranscript.suffix(maxChars))
                 : recentTranscript
-            parts.append("Recent classroom speech:\n\"\(clipped)\"")
+            parts.append("Newest speech since last note (CAPTURE THIS explicit point):\n\"\(clippedRecent)\"")
         }
+
         if !highlightedAfterPhrase.isEmpty {
-            parts.append("Remark spoken right after \"note that\":\n\"\(highlightedAfterPhrase)\"")
+            parts.append("Remark spoken right after the command phrase (PRIORITISE THIS):\n\"\(highlightedAfterPhrase)\"")
         }
         return parts.joined(separator: "\n\n")
     }
@@ -641,14 +1010,25 @@ public actor NoteDistiller {
             parts.append("Current board:\n\(lines)")
         }
         if !recentTranscript.isEmpty {
-            let clipped = String(recentTranscript.suffix(1200))
+            let clipped = String(recentTranscript.suffix(1800))
             parts.append("Recent speech context:\n\"\(clipped)\"")
         }
         parts.append("Teacher edit instruction:\n\"\(instruction)\"")
         return parts.joined(separator: "\n\n")
     }
 
-    private static func validateAction(_ action: DistilledAction, sectionCount: Int) -> DistilledAction {
+    private static func applyActionConstraints(
+        _ action: DistilledAction,
+        sectionCount: Int,
+        forceAppendToLastSection: Bool,
+        forceNewHeading: Bool
+    ) -> DistilledAction {
+        if forceNewHeading {
+            return .newSection
+        }
+        if forceAppendToLastSection && sectionCount > 0 {
+            return .appendToSection(sectionCount)
+        }
         switch action {
         case .appendToSection(let index):
             guard index >= 1, index <= sectionCount else { return .newSection }
@@ -658,6 +1038,65 @@ public actor NoteDistiller {
         case .noChange:
             return .noChange
         }
+    }
+
+    // MARK: - Contextual Differentiated Filter
+
+    /// Suppresses redundant green-star differentiated notes when the original point/drawing instruction
+    /// is already short or when `simple` essentially repeats the same wording.
+    public static func contextualDifferentiated(
+        simple: String,
+        original: String,
+        isDiagram: Bool = false
+    ) -> String {
+        let cleanSimple = simple.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanOriginal = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSimple.isEmpty, !cleanOriginal.isEmpty else { return "" }
+
+        let normSimple = normalizeForComparison(cleanSimple)
+        let normOriginal = normalizeForComparison(cleanOriginal)
+        guard !normSimple.isEmpty, !normOriginal.isEmpty, normSimple != normOriginal else {
+            return ""
+        }
+
+        let origWords = normOriginal.split(separator: " ")
+        let simpWords = normSimple.split(separator: " ")
+        let shortThreshold = isDiagram ? 6 : 7
+
+        // If original is already concise, only display a differentiated note if it is dramatically shorter.
+        if origWords.count <= shortThreshold {
+            guard simpWords.count >= 2, simpWords.count * 100 <= origWords.count * 65 else {
+                return ""
+            }
+            return cleanSimple
+        }
+
+        if simpWords.count >= origWords.count {
+            return ""
+        }
+
+        let charRatio = Double(normSimple.count) / Double(max(1, normOriginal.count))
+        if charRatio >= 0.84 {
+            return ""
+        }
+
+        return cleanSimple
+    }
+
+    private static func normalizeForComparison(_ raw: String) -> String {
+        var s = raw
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.union(.whitespaces).inverted)
+            .joined(separator: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        for prefix in ["draw ", "sketch ", "the ", "a ", "an "] {
+            if s.hasPrefix(prefix) {
+                s = String(s.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return s
     }
 
     // MARK: - Structured Output Parsing
@@ -732,7 +1171,6 @@ public actor NoteDistiller {
             }
         }
 
-        // Legacy fallback when the model emits plain unlabelled lines
         if !sawAction && heading.isEmpty && point.isEmpty && diagramShape == nil {
             let legacy = parseStructuredLines(raw)
             heading = legacy.heading
@@ -753,7 +1191,11 @@ public actor NoteDistiller {
         return (action, heading, point, simple, diagram)
     }
 
-    public static func parseEditResponse(_ raw: String, engineUsed: String = "Local LLM") -> VoiceEditResult {
+    public static func parseEditResponse(
+        _ raw: String,
+        engineUsed: String = "Local LLM",
+        telemetry: TokenTelemetry? = nil
+    ) -> VoiceEditResult {
         let lines = raw
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -780,7 +1222,7 @@ public actor NoteDistiller {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .uppercased()
                     .replacingOccurrences(of: " ", with: "_")
-                op = VoiceEditOperation(rawValue: val) ?? .noChange
+                op = mapEditOperationAlias(val)
             } else if lower.hasPrefix("section:") {
                 sectionIndex = parseOptionalIndex(String(cleaned.dropFirst("section:".count)))
             } else if lower.hasPrefix("point_index:") {
@@ -800,9 +1242,9 @@ public actor NoteDistiller {
                     .uppercased()
                 if shapeRaw.contains("RECT") {
                     diagramShape = .rectangle
-                } else if shapeRaw.contains("CIRC") {
+                } else if shapeRaw.contains("CIRC") || shapeRaw.contains("OVAL") {
                     diagramShape = .circle
-                } else if shapeRaw.contains("SQUAR") {
+                } else if shapeRaw.contains("SQUAR") || shapeRaw.contains("BOX") {
                     diagramShape = .square
                 } else {
                     diagramShape = nil
@@ -821,7 +1263,12 @@ public actor NoteDistiller {
             diagram = nil
         }
 
-        let diff = simple.isEmpty && !pointText.isEmpty ? compactDifferentiated(from: pointText) : simple
+        let diffOriginal = diagram?.label ?? pointText
+        let diff = contextualDifferentiated(
+            simple: simple,
+            original: diffOriginal,
+            isDiagram: diagram != nil
+        )
         let fallbackMsg: String = {
             if !message.isEmpty { return message }
             switch op {
@@ -834,6 +1281,7 @@ public actor NoteDistiller {
             case .deletePoint: return "Removed point"
             case .deleteHeading: return "Removed heading"
             case .movePoint: return "Moved point"
+            case .mergeSections: return "Combined headings"
             case .noChange: return "No change made"
             }
         }()
@@ -848,8 +1296,29 @@ public actor NoteDistiller {
             differentiatedText: diff,
             diagram: diagram,
             summaryMessage: fallbackMsg,
-            engineUsed: engineUsed
+            engineUsed: engineUsed,
+            telemetry: telemetry
         )
+    }
+
+    private static func mapEditOperationAlias(_ token: String) -> VoiceEditOperation {
+        if let exact = VoiceEditOperation(rawValue: token) {
+            return exact
+        }
+        switch token {
+        case "COMBINE_SECTIONS", "COMBINE", "MERGE", "MERGE_HEADINGS", "COMBINE_HEADINGS":
+            return .mergeSections
+        case "RENAME_HEADING", "EDIT_HEADING", "CHANGE_HEADING":
+            return .updateHeading
+        case "EDIT_POINT", "CHANGE_POINT", "UPDATE_NOTE":
+            return .updatePoint
+        case "REMOVE_POINT", "DELETE_NOTE", "REMOVE_NOTE":
+            return .deletePoint
+        case "REMOVE_HEADING", "REMOVE_SECTION", "DELETE_SECTION":
+            return .deleteHeading
+        default:
+            return .noChange
+        }
     }
 
     public static func parseStructuredLines(_ raw: String) -> (heading: String, takeaway: String) {
@@ -942,10 +1411,19 @@ public actor NoteDistiller {
             .trimmingCharacters(in: CharacterSet(charactersIn: ".,;:"))
         guard !cleaned.isEmpty else { return "" }
         let words = cleaned.split(separator: " ").map(String.init)
-        if words.count <= 9 {
-            return cleaned
+        if words.count <= 8 {
+            return ""
         }
-        return words.prefix(8).joined(separator: " ") + "…"
+        return words.prefix(7).joined(separator: " ") + "…"
+    }
+
+    private static func fallbackHeadingFrom(text: String) -> String {
+        let words = text.split(separator: " ").prefix(5).map(String.init)
+        guard !words.isEmpty else { return "Classroom Point" }
+        return words.map { w -> String in
+            guard let f = w.first else { return w }
+            return f.uppercased() + w.dropFirst()
+        }.joined(separator: " ")
     }
 
     public static func detectDiagramHint(in text: String) -> DiagramPlaceholder? {
@@ -953,10 +1431,12 @@ public actor NoteDistiller {
         let drawingCue = lower.contains("draw") || lower.contains("sketch") || lower.contains("leave space")
             || lower.contains("blank ") || lower.contains("box ") || lower.contains("space for")
             || lower.contains("diagram") || lower.contains("chart") || lower.contains("graph")
+            || lower.contains("square") || lower.contains("rectangle") || lower.contains("rectangular")
+            || lower.contains("circle")
         guard drawingCue else { return nil }
 
         let shape: DiagramShape
-        if lower.contains("rectangle") || lower.contains("rect ") || lower.contains("chart") || lower.contains("graph") || lower.contains("timeline") {
+        if lower.contains("rectangle") || lower.contains("rectangular") || lower.contains("rect ") || lower.contains("chart") || lower.contains("graph") || lower.contains("timeline") || lower.contains("profile") {
             shape = .rectangle
         } else if lower.contains("circle") || lower.contains("venn") || lower.contains("cycle") {
             shape = .circle
@@ -982,7 +1462,7 @@ public actor NoteDistiller {
                 action: .newSection,
                 heading: "Drawing Activity",
                 takeaway: "",
-                differentiatedText: compactDifferentiated(from: "Draw: \(diagram.label)"),
+                differentiatedText: "",
                 diagram: diagram,
                 engineUsed: "Fallback"
             )
@@ -995,7 +1475,7 @@ public actor NoteDistiller {
 
         let latestSentence = sentences.last ?? source.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = latestSentence.split(separator: " ").map(String.init)
-        let headingWords = Array(words.prefix(7))
+        let headingWords = Array(words.prefix(6))
         let heading = headingWords
             .map { word -> String in
                 guard let first = word.first else { return word }
@@ -1004,8 +1484,12 @@ public actor NoteDistiller {
             .joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: ",.;:"))
 
-        let takeaway = words.count > 7 ? latestSentence + (latestSentence.hasSuffix(".") ? "" : ".") : ""
-        let simple = compactDifferentiated(from: takeaway.isEmpty ? latestSentence : takeaway)
+        let takeaway = words.count > 6 ? latestSentence + (latestSentence.hasSuffix(".") ? "" : ".") : ""
+        let simple = takeaway.isEmpty ? "" : contextualDifferentiated(
+            simple: compactDifferentiated(from: takeaway),
+            original: takeaway,
+            isDiagram: false
+        )
 
         return DistilledNoteResult(
             action: .newSection,
@@ -1024,6 +1508,16 @@ public actor NoteDistiller {
         let lower = instruction.lowercased()
         if lower.contains("never mind") || lower.contains("nevermind") || lower.contains("cancel") {
             return VoiceEditResult(operation: .noChange, summaryMessage: "Edit cancelled", engineUsed: "Fallback")
+        }
+        if (lower.contains("combine") || lower.contains("merge") || lower.contains("same heading") || lower.contains("put them together"))
+            && currentSections.count >= 2 {
+            return VoiceEditResult(
+                operation: .mergeSections,
+                sectionIndex: currentSections.count,
+                targetSectionIndex: currentSections.count - 1,
+                summaryMessage: "Combined under heading #\(currentSections.count - 1)",
+                engineUsed: "Fallback"
+            )
         }
         if lower.contains("remove heading") || lower.contains("delete heading") || lower.contains("delete the heading") {
             return VoiceEditResult(
@@ -1051,7 +1545,10 @@ public actor NoteDistiller {
                 engineUsed: "Fallback"
             )
         }
-        if let range = lower.range(of: "change the heading to ") ?? lower.range(of: "rename heading to ") {
+        if let range = lower.range(of: "change the heading to ")
+            ?? lower.range(of: "rename heading to ")
+            ?? lower.range(of: "heading to say ")
+            ?? lower.range(of: "heading to ") {
             let newHeading = sanitizeHeading(String(instruction[range.upperBound...]))
             if !newHeading.isEmpty {
                 return VoiceEditResult(

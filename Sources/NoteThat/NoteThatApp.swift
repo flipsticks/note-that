@@ -12,7 +12,38 @@ final class NoteThatAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Installs a single local NSEvent monitor for modifierless presenter shortcuts (Return, Tab, Space, R, C, D, V, etc.)
+/// Ensures SwiftUI `Window` instances opt into native macOS Full Screen (covering the menu bar & Dock)
+/// instead of only zooming beneath the menu bar.
+private struct WindowFullscreenConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        ConfiguringNSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let window = nsView.window {
+            Self.applyFullscreenBehavior(to: window)
+        }
+    }
+
+    private static func applyFullscreenBehavior(to window: NSWindow) {
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.collectionBehavior.remove(.fullScreenAuxiliary)
+        window.collectionBehavior.remove(.fullScreenNone)
+        window.styleMask.insert(.resizable)
+        window.standardWindowButton(.zoomButton)?.isEnabled = true
+    }
+
+    private final class ConfiguringNSView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window {
+                WindowFullscreenConfigurator.applyFullscreenBehavior(to: window)
+            }
+        }
+    }
+}
+
+/// Installs a single local NSEvent monitor for streamlined modifierless classroom shortcuts
 /// while respecting text editing, Settings, sheets, and Board Preview hover.
 @MainActor
 final class DirectKeyMonitor {
@@ -43,7 +74,7 @@ struct NoteThatApp: App {
     @State private var didOpenInitialBoard = false
 
     var body: some Scene {
-        // Window 1: Teacher's Fullscreen Presenter Control Centre (laptop screen)
+        // Window 1: Teacher's Presenter Control Centre (native macOS Full Screen enabled)
         Window("Note That — Control Centre", id: "control-centre") {
             ControlCentreView(
                 controller: controller,
@@ -51,6 +82,7 @@ struct NoteThatApp: App {
                     openWindow(id: "projector-board")
                 }
             )
+            .background(WindowFullscreenConfigurator())
             .task {
                 appDelegate.controller = controller
                 keyMonitor.installIfNeeded(controller: controller) {
@@ -85,6 +117,10 @@ struct NoteThatApp: App {
                     controller.triggerManualCapture()
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+
+                Button("New Topic / Heading") {
+                    controller.startNewTopicManual()
+                }
 
                 Button("Scrub That (Remove Last)") {
                     controller.scrubLastCapture()
@@ -128,6 +164,14 @@ struct NoteThatApp: App {
                 }
                 .keyboardShortcut("2", modifiers: .command)
 
+                Button("Toggle Presenter Full Screen") {
+                    controller.toggleControlCentreFullScreen()
+                }
+
+                Button("Toggle Projector Board Full Screen") {
+                    controller.toggleProjectorBoardFullScreen()
+                }
+
                 Divider()
 
                 Menu("Layout (Board & PDF)") {
@@ -139,6 +183,20 @@ struct NoteThatApp: App {
                                 Label(style.rawValue, systemImage: "checkmark")
                             } else {
                                 Text(style.rawValue)
+                            }
+                        }
+                    }
+                }
+
+                Menu("Heading Mode") {
+                    ForEach(HeadingGroupingMode.allCases) { mode in
+                        Button {
+                            controller.headingGroupingMode = mode
+                        } label: {
+                            if controller.headingGroupingMode == mode {
+                                Label(mode.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(mode.rawValue)
                             }
                         }
                     }
@@ -221,15 +279,20 @@ struct NoteThatApp: App {
 
                 Divider()
 
+                Button("Check for Updates…") {
+                    Task { await controller.updater.checkForUpdates(silent: false) }
+                }
+
                 Button("Open Saved Notes Folder") {
                     controller.revealSavedNotesFolder()
                 }
             }
         }
 
-        // Window 2: Clean Projector Board (external display / projector)
+        // Window 2: Clean Projector Board (native macOS Full Screen enabled)
         Window("Note That — Board", id: "projector-board") {
             ProjectorBoardView(controller: controller)
+                .background(WindowFullscreenConfigurator())
                 .task {
                     appDelegate.controller = controller
                     keyMonitor.installIfNeeded(controller: controller) {

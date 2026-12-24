@@ -148,16 +148,16 @@ public enum NoteExporter {
     }
 
     private static func diagramBoxSize(for shape: DiagramShape, maxWidth: CGFloat) -> CGSize {
-        let clampedMax = max(90, maxWidth)
+        let clampedMax = max(110, maxWidth)
         switch shape {
         case .square:
-            let side = min(140, clampedMax * 0.65)
+            let side = min(180, clampedMax * 0.80)
             return CGSize(width: side, height: side)
         case .rectangle:
-            let width = min(290, clampedMax * 0.92)
-            return CGSize(width: width, height: min(140, width * 0.48))
+            let width = min(330, clampedMax * 0.96)
+            return CGSize(width: width, height: min(170, width * 0.52))
         case .circle:
-            let side = min(144, clampedMax * 0.65)
+            let side = min(184, clampedMax * 0.80)
             return CGSize(width: side, height: side)
         }
     }

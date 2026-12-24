@@ -110,6 +110,8 @@ public enum VoiceCommandType: String, Equatable, Sendable {
     case note
     case scrub
     case edit
+    case draw
+    case newTopic
 }
 
 public struct VoiceCommandMatch: Equatable, Sendable {
@@ -136,46 +138,78 @@ public struct VoiceCommandMatch: Equatable, Sendable {
     }
 }
 
-/// Detects classroom voice commands ("note that", "scrub that", "let's change that") with
-/// contraction tolerance and deterministic occurrence indexing so cumulative volatile speech
-/// from `SpeechTranscriber` can never double-fire the same spoken trigger.
+/// Detects classroom voice commands ("note that", "scrub that", "let's change that", "draw that",
+/// and "new topic") with contraction tolerance and deterministic occurrence indexing so cumulative
+/// volatile speech from `SpeechTranscriber` can never double-fire the same spoken trigger.
 public final class VoiceCommandDetector: @unchecked Sendable {
     private let lock = NSLock()
     private var notePhrase: String
     private var scrubPhrase: String
     private var editPhrase: String
+    private var drawPhrase: String
+    private var newTopicPhrase: String
     private var noteRegex: NSRegularExpression
     private var scrubRegex: NSRegularExpression
     private var editRegex: NSRegularExpression
+    private var drawRegex: NSRegularExpression
+    private var newTopicRegex: NSRegularExpression
 
     public init(
         notePhrase: String = "note that",
         scrubPhrase: String = "scrub that",
-        editPhrase: String = "let's change that"
+        editPhrase: String = "let's change that",
+        drawPhrase: String = "draw that",
+        newTopicPhrase: String = "new topic"
     ) {
         let effNote = Self.normalizedPhrase(notePhrase, fallback: "note that")
         let effScrub = Self.normalizedPhrase(scrubPhrase, fallback: "scrub that")
         let effEdit = Self.normalizedPhrase(editPhrase, fallback: "let's change that")
+        let effDraw = Self.normalizedPhrase(drawPhrase, fallback: "draw that")
+        let effTopic = Self.normalizedPhrase(newTopicPhrase, fallback: "new topic")
         self.notePhrase = effNote
         self.scrubPhrase = effScrub
         self.editPhrase = effEdit
+        self.drawPhrase = effDraw
+        self.newTopicPhrase = effTopic
         self.noteRegex = Self.buildCommandRegex(for: effNote)
         self.scrubRegex = Self.buildCommandRegex(for: effScrub)
         self.editRegex = Self.buildCommandRegex(for: effEdit)
+        self.drawRegex = Self.buildCommandRegex(for: effDraw)
+        self.newTopicRegex = Self.buildNewTopicRegex(for: effTopic)
     }
 
-    public func updatePhrases(note: String, scrub: String, edit: String) {
+    public func updatePhrases(
+        note: String,
+        scrub: String,
+        edit: String,
+        draw: String,
+        newTopic: String
+    ) {
         let effNote = Self.normalizedPhrase(note, fallback: "note that")
         let effScrub = Self.normalizedPhrase(scrub, fallback: "scrub that")
         let effEdit = Self.normalizedPhrase(edit, fallback: "let's change that")
+        let effDraw = Self.normalizedPhrase(draw, fallback: "draw that")
+        let effTopic = Self.normalizedPhrase(newTopic, fallback: "new topic")
         lock.lock()
         notePhrase = effNote
         scrubPhrase = effScrub
         editPhrase = effEdit
+        drawPhrase = effDraw
+        newTopicPhrase = effTopic
         noteRegex = Self.buildCommandRegex(for: effNote)
         scrubRegex = Self.buildCommandRegex(for: effScrub)
         editRegex = Self.buildCommandRegex(for: effEdit)
+        drawRegex = Self.buildCommandRegex(for: effDraw)
+        newTopicRegex = Self.buildNewTopicRegex(for: effTopic)
         lock.unlock()
+    }
+
+    public func updatePhrases(note: String, scrub: String, edit: String) {
+        lock.lock()
+        let currentDraw = drawPhrase
+        let currentTopic = newTopicPhrase
+        lock.unlock()
+        updatePhrases(note: note, scrub: scrub, edit: edit, draw: currentDraw, newTopic: currentTopic)
     }
 
     public func allContextualHints() -> [String] {
@@ -183,9 +217,17 @@ public final class VoiceCommandDetector: @unchecked Sendable {
         let n = notePhrase
         let s = scrubPhrase
         let e = editPhrase
+        let d = drawPhrase
+        let t = newTopicPhrase
         lock.unlock()
 
-        var hints: [String] = [n, n.capitalized, s, s.capitalized, e, e.capitalized]
+        var hints: [String] = [
+            n, n.capitalized,
+            s, s.capitalized,
+            e, e.capitalized,
+            d, d.capitalized,
+            t, t.capitalized
+        ]
         let lowerEdit = e.lowercased()
         if lowerEdit.hasPrefix("let's ") {
             let suffix = String(e.dropFirst(6))
@@ -196,7 +238,39 @@ public final class VoiceCommandDetector: @unchecked Sendable {
             hints.append("let's \(suffix)")
             hints.append("let us \(suffix)")
         }
+        if t.lowercased() == "new topic" {
+            hints.append(contentsOf: ["new heading", "next topic", "next heading", "move on to a new topic"])
+        }
         return hints
+    }
+
+    /// Strips the latest occurrence of `command`'s trigger phrase from cumulative volatile speech
+    /// and returns only what was spoken after it (used to avoid duplicating "let's change that" in drafts).
+    public func stripLeadingCommandPhrase(from text: String, command: VoiceCommandType) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        lock.lock()
+        let targetRegex: NSRegularExpression
+        switch command {
+        case .note: targetRegex = noteRegex
+        case .scrub: targetRegex = scrubRegex
+        case .edit: targetRegex = editRegex
+        case .draw: targetRegex = drawRegex
+        case .newTopic: targetRegex = newTopicRegex
+        }
+        lock.unlock()
+
+        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        guard let lastMatch = targetRegex.matches(in: trimmed, options: [], range: nsRange).last,
+              let swiftRange = Range(lastMatch.range, in: trimmed) else {
+            return trimmed
+        }
+
+        return String(trimmed[swiftRange.upperBound...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ",.;:-"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func containsAnyCommand(in text: String) -> Bool {
@@ -211,6 +285,8 @@ public final class VoiceCommandDetector: @unchecked Sendable {
         let rules: [(VoiceCommandType, NSRegularExpression)] = [
             (.edit, editRegex),
             (.scrub, scrubRegex),
+            (.draw, drawRegex),
+            (.newTopic, newTopicRegex),
             (.note, noteRegex)
         ]
         lock.unlock()
@@ -267,6 +343,17 @@ public final class VoiceCommandDetector: @unchecked Sendable {
     private static func normalizedPhrase(_ raw: String, fallback: String) -> String {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? fallback : cleaned
+    }
+
+    private static func buildNewTopicRegex(for phrase: String) -> NSRegularExpression {
+        let normalized = phrase.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if normalized == "new topic" {
+            let pattern = #"\b(?:(?:move[,\.\-\s]+on[,\.\-\s]+to[,\.\-\s]+(?:a[,\.\-\s]+)?)?(?:new|next)[,\.\-\s]+(?:topic|heading))\b"#
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                return regex
+            }
+        }
+        return buildCommandRegex(for: phrase)
     }
 
     private static func buildCommandRegex(for phrase: String) -> NSRegularExpression {
