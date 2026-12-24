@@ -18,7 +18,7 @@ public final class RollingTranscriptBuffer: @unchecked Sendable {
     private var lastCapturedCutoff: Date?
     public var retentionSeconds: TimeInterval
 
-    public init(retentionSeconds: TimeInterval = 60) {
+    public init(retentionSeconds: TimeInterval = 120) {
         self.retentionSeconds = retentionSeconds
     }
 
@@ -33,9 +33,14 @@ public final class RollingTranscriptBuffer: @unchecked Sendable {
     }
 
     /// Returns recent speech within `windowSeconds`, focusing on speech spoken AFTER
-    /// the last captured note (unless nothing new was said since, in which case it falls back
-    /// to the full window).
-    public func recentContext(windowSeconds: TimeInterval? = nil, now: Date = Date()) -> String {
+    /// the last captured note. If nothing new was said—or the post-cutoff snippet is shorter
+    /// than `minimumChars`—automatically widens back to the full `windowSeconds` so the LLM
+    /// has enough conversation context without causing a duplicate capture.
+    public func recentContext(
+        windowSeconds: TimeInterval? = nil,
+        minimumChars: Int = 28,
+        now: Date = Date()
+    ) -> String {
         lock.lock()
         defer { lock.unlock() }
 
@@ -43,15 +48,27 @@ public final class RollingTranscriptBuffer: @unchecked Sendable {
         let effectiveWindow = windowSeconds ?? retentionSeconds
         let windowStart = now.addingTimeInterval(-effectiveWindow)
 
-        let effectiveStart: Date
         if let cutoff = lastCapturedCutoff, cutoff > windowStart {
             let sinceCutoff = segments.filter { $0.timestamp > cutoff }
-            effectiveStart = sinceCutoff.isEmpty ? windowStart : cutoff
-        } else {
-            effectiveStart = windowStart
+            let sinceText = sinceCutoff.map(\.text).joined(separator: " ")
+            if sinceText.count >= minimumChars {
+                return sinceText
+            }
         }
 
-        let relevant = segments.filter { $0.timestamp >= effectiveStart }
+        let relevant = segments.filter { $0.timestamp >= windowStart }
+        return relevant.map(\.text).joined(separator: " ")
+    }
+
+    /// Returns all speech within `windowSeconds` ignoring the last note cutoff (used by "let's change that").
+    public func fullRecentContext(windowSeconds: TimeInterval? = nil, now: Date = Date()) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+
+        pruneLocked(referenceDate: now)
+        let effectiveWindow = windowSeconds ?? retentionSeconds
+        let windowStart = now.addingTimeInterval(-effectiveWindow)
+        let relevant = segments.filter { $0.timestamp >= windowStart }
         return relevant.map(\.text).joined(separator: " ")
     }
 

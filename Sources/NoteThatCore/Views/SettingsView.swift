@@ -10,7 +10,7 @@ public struct SettingsView: View {
 
     public var body: some View {
         Form {
-            Section("Audio & Trigger") {
+            Section("Audio & Voice Commands") {
                 HStack {
                     Picker("Microphone", selection: Binding(
                         get: { controller.selectedMicrophoneID },
@@ -30,15 +30,17 @@ public struct SettingsView: View {
                     .help("Refresh microphones")
                 }
 
-                TextField("Trigger Phrase", text: $controller.wakePhrase)
+                TextField("Note Capture Phrase", text: $controller.wakePhrase)
+                TextField("Scrub Last Phrase", text: $controller.scrubPhrase)
+                TextField("Change / Edit Phrase", text: $controller.editPhrase)
 
                 HStack {
-                    Text("Listening Window")
-                    Slider(value: $controller.contextWindowSeconds, in: 25...75, step: 5)
+                    Text("Conversation Context")
+                    Slider(value: $controller.contextWindowSeconds, in: 30...180, step: 15)
                     Text("\(Int(controller.contextWindowSeconds))s")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                        .frame(width: 34, alignment: .trailing)
+                        .frame(width: 42, alignment: .trailing)
                 }
 
                 Toggle("Play chime when a note is captured", isOn: $controller.playCaptureChime)
@@ -60,12 +62,15 @@ public struct SettingsView: View {
 
                 Picker("Display Font", selection: $controller.boardFont) {
                     ForEach(BoardFontStyle.allCases) { font in
-                        Text(font.rawValue).tag(font)
+                        Text(font.rawValue)
+                            .font(font.headingFont(size: 13))
+                            .tag(font)
                     }
                 }
 
-                Toggle("Show takeaways", isOn: $controller.showTakeaways)
+                Toggle("Show notes under headings", isOn: $controller.showTakeaways)
                 Toggle("Numbered headings", isOn: $controller.showNumbers)
+                Toggle("Differentiated note (green star on latest point)", isOn: $controller.showDifferentiatedNote)
             }
 
             Section("Note Generation") {
@@ -138,6 +143,6 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 590)
+        .frame(width: 530, height: 670)
     }
 }

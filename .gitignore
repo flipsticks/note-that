@@ -7,7 +7,7 @@ DerivedData/
 
 # Bundled / generated dependencies & release outputs (regenerate via scripts/setup_deps.sh & scripts/bundle_app.sh)
 vendor/
-models/
+/models/
 dist/
 Helpers/notethat-llm
 *.gguf

@@ -12,15 +12,38 @@ final class NoteThatAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Installs a single local NSEvent monitor for modifierless presenter shortcuts (Return, Tab, Space, R, C, D, V, etc.)
+/// while respecting text editing, Settings, sheets, and Board Preview hover.
+@MainActor
+final class DirectKeyMonitor {
+    private var monitor: Any?
+
+    func installIfNeeded(
+        controller: ClassroomSessionController,
+        onOpenBoardWindow: @escaping () -> Void
+    ) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated {
+                if controller.handleDirectKeyDown(event, onOpenBoardWindow: onOpenBoardWindow) {
+                    return nil
+                }
+                return event
+            }
+        }
+    }
+}
+
 @main
 struct NoteThatApp: App {
     @NSApplicationDelegateAdaptor(NoteThatAppDelegate.self) private var appDelegate
     @State private var controller = ClassroomSessionController()
+    @State private var keyMonitor = DirectKeyMonitor()
     @Environment(\.openWindow) private var openWindow
     @State private var didOpenInitialBoard = false
 
     var body: some Scene {
-        // Window 1: Teacher's Control Centre (laptop screen)
+        // Window 1: Teacher's Fullscreen Presenter Control Centre (laptop screen)
         Window("Note That — Control Centre", id: "control-centre") {
             ControlCentreView(
                 controller: controller,
@@ -30,6 +53,9 @@ struct NoteThatApp: App {
             )
             .task {
                 appDelegate.controller = controller
+                keyMonitor.installIfNeeded(controller: controller) {
+                    openWindow(id: "projector-board")
+                }
                 if !didOpenInitialBoard {
                     didOpenInitialBoard = true
                     openWindow(id: "projector-board")
@@ -37,21 +63,46 @@ struct NoteThatApp: App {
                 await controller.bootstrapIfNeeded()
             }
         }
-        .defaultSize(width: 880, height: 570)
-        .defaultPosition(.bottomLeading)
+        .defaultSize(width: 1360, height: 860)
+        .defaultPosition(.center)
         .commands {
             CommandGroup(replacing: .newItem) {}
 
             CommandMenu("Classroom") {
-                Button(controller.listeningState.isActivelyListening ? "Stop Listening" : "Start Listening") {
-                    controller.toggleListening()
+                Button(controller.listeningState.isSessionActive ? "Stop Session" : "Start Session") {
+                    controller.toggleSession()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+
+                Button(controller.listeningState == .listening ? "Pause Mic" : "Resume Mic") {
+                    controller.toggleMicPause()
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
 
-                Button("Capture Note Now") {
+                Divider()
+
+                Button("Note That (Capture Point)") {
                     controller.triggerManualCapture()
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+
+                Button("Scrub That (Remove Last)") {
+                    controller.scrubLastCapture()
+                }
+                .disabled(controller.notes.isEmpty)
+
+                Button("Let's Change That (Voice Edit)") {
+                    controller.toggleVoiceEditListening()
+                }
+
+                Button("Add Drawing Space…") {
+                    controller.showDiagramSheet = true
+                }
+
+                Button(controller.isReviewMode ? "Exit Review Mode" : "Start Lesson Review Mode") {
+                    controller.toggleReviewMode()
+                }
+                .disabled(!controller.isReviewMode && controller.notes.isEmpty)
 
                 Divider()
 
@@ -60,6 +111,10 @@ struct NoteThatApp: App {
                 }
                 .keyboardShortcut("z", modifiers: .command)
                 .disabled(!controller.canUndo)
+
+                Button("Controls Overview…") {
+                    controller.showControlsOverview = true
+                }
 
                 Divider()
 
@@ -117,12 +172,12 @@ struct NoteThatApp: App {
                     }
                 }
 
-                Button(controller.showTakeaways ? "Headings Only on Board" : "Show Takeaways on Board") {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        controller.showTakeaways.toggle()
-                    }
+                Button(controller.showTakeaways ? "Headings Only on Board" : "Show Notes on Board") {
+                    controller.toggleShowTakeaways()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+
+                Toggle("Differentiated Green-Star Note", isOn: $controller.showDifferentiatedNote)
 
                 Button("Larger Board Text") {
                     controller.increaseTextScale()
@@ -177,6 +232,9 @@ struct NoteThatApp: App {
             ProjectorBoardView(controller: controller)
                 .task {
                     appDelegate.controller = controller
+                    keyMonitor.installIfNeeded(controller: controller) {
+                        openWindow(id: "projector-board")
+                    }
                     await controller.bootstrapIfNeeded()
                 }
         }

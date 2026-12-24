@@ -37,6 +37,7 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Helpers"
 mkdir -p "$APP_BUNDLE/Contents/Resources/Models"
+mkdir -p "$APP_BUNDLE/Contents/Resources/Fonts"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/NoteThat"
 chmod +x "$APP_BUNDLE/Contents/MacOS/NoteThat"
@@ -46,12 +47,17 @@ chmod +x "$APP_BUNDLE/Contents/Helpers/notethat-llm"
 
 cp "$ROOT_DIR/.build/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp "$MODEL_SRC" "$APP_BUNDLE/Contents/Resources/Models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+if [[ -d "$ROOT_DIR/Sources/NoteThatCore/Resources/Fonts" ]]; then
+  cp "$ROOT_DIR/Sources/NoteThatCore/Resources/Fonts/"*.ttf "$APP_BUNDLE/Contents/Resources/Fonts/"
+fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>ATSApplicationFontsPath</key>
+    <string>Fonts</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
@@ -69,9 +75,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>2.0.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.education</string>
     <key>LSMinimumSystemVersion</key>

@@ -81,7 +81,7 @@ public actor LocalLLMWorker {
         proc.arguments = [
             "--model", modelURL.path,
             "--ctx", "\(contextTokens)",
-            "--max-tokens", "96",
+            "--max-tokens", "192",
             "--threads", "\(threads)",
             "--system-b64", systemB64
         ]
@@ -132,6 +132,46 @@ public actor LocalLLMWorker {
 
         let b64 = Data(userPrompt.utf8).base64EncodedString()
         let command = "DISTILL \(b64)\n"
+        try stdinHandle.write(contentsOf: Data(command.utf8))
+
+        guard let responseLine = await readLineAsync() else {
+            stop()
+            throw LocalLLMWorkerError.workerClosed
+        }
+
+        if responseLine.hasPrefix("OK ") {
+            let payload = String(responseLine.dropFirst(3))
+            guard let decodedData = Data(base64Encoded: payload),
+                  let text = String(data: decodedData, encoding: .utf8) else {
+                throw LocalLLMWorkerError.inferenceFailed("Invalid UTF-8 response from worker.")
+            }
+            return text
+        }
+
+        throw LocalLLMWorkerError.inferenceFailed(responseLine)
+    }
+
+    /// Runs a one-shot custom system prompt (e.g. "let's change that" voice edits); the worker
+    /// automatically re-warms the cached `DISTILL` system prompt immediately after responding.
+    public func runCustom(systemPrompt: String, userPrompt: String) async throws -> String {
+        if !isRunning {
+            guard let modelURL = activeModelURL else {
+                throw LocalLLMWorkerError.workerClosed
+            }
+            try await start(
+                modelURL: modelURL,
+                contextTokens: activeContextTokens,
+                systemPrompt: activeSystemPrompt
+            )
+        }
+
+        guard let stdinHandle else {
+            throw LocalLLMWorkerError.workerClosed
+        }
+
+        let sysB64 = Data(systemPrompt.utf8).base64EncodedString()
+        let usrB64 = Data(userPrompt.utf8).base64EncodedString()
+        let command = "CUSTOM \(sysB64) \(usrB64)\n"
         try stdinHandle.write(contentsOf: Data(command.utf8))
 
         guard let responseLine = await readLineAsync() else {

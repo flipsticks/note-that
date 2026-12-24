@@ -154,6 +154,72 @@ std::string strip_think_blocks(const std::string &raw) {
     return s;
 }
 
+std::string trim_end_sentinel(std::string s) {
+    // Remove trailing whitespace/newlines before checking END sentinel
+    auto trim_right = [](std::string &str) {
+        while (!str.empty() && (str.back() == ' ' || str.back() == '\t' || str.back() == '\r' || str.back() == '\n')) {
+            str.pop_back();
+        }
+    };
+    size_t nl_end = s.find("\nEND\n");
+    if (nl_end != std::string::npos) {
+        s.erase(nl_end);
+        trim_right(s);
+        return s;
+    }
+    trim_right(s);
+    if (s.size() >= 4 && s.compare(s.size() - 4, 4, "\nEND") == 0) {
+        s.erase(s.size() - 4);
+        trim_right(s);
+    } else if (s == "END") {
+        s.clear();
+    }
+    return s;
+}
+
+std::string generate_response(
+    llama_context *ctx,
+    const llama_vocab *vocab,
+    llama_sampler *sampler,
+    int32_t cur_pos,
+    int32_t n_ctx,
+    int32_t max_tokens
+) {
+    std::string generated;
+    generated.reserve(512);
+
+    llama_batch single = llama_batch_init(1, 0, 1);
+    for (int32_t step = 0; step < max_tokens && cur_pos < n_ctx - 2; step++) {
+        llama_token next_tok = llama_sampler_sample(sampler, ctx, -1);
+        llama_sampler_accept(sampler, next_tok);
+
+        if (llama_vocab_is_eog(vocab, next_tok)) {
+            break;
+        }
+        generated += token_to_piece(vocab, next_tok);
+
+        // Stop cleanly if the model emits a standalone END sentinel line
+        if (generated.find("\nEND\n") != std::string::npos ||
+            (generated.size() >= 4 && generated.compare(generated.size() - 4, 4, "\nEND") == 0)) {
+            break;
+        }
+
+        single.token[0] = next_tok;
+        single.pos[0] = cur_pos++;
+        single.n_seq_id[0] = 1;
+        single.seq_id[0][0] = 0;
+        single.logits[0] = 1;
+        single.n_tokens = 1;
+
+        if (llama_decode(ctx, single) != 0) {
+            break;
+        }
+    }
+    llama_batch_free(single);
+
+    return trim_end_sentinel(strip_think_blocks(generated));
+}
+
 bool build_template_split(
     const llama_model *model,
     const std::string &system_prompt,
@@ -195,12 +261,10 @@ bool build_template_split(
 int main(int argc, char **argv) {
     std::string model_path;
     std::string system_prompt =
-        "You are a sharp classroom board scribe. Distill ONLY the single most recent substantive "
-        "idea from the excerpt into two lines:\n"
-        "HEADING: <3 to 7 words in Title Case>\n"
-        "TAKEAWAY: <one concise, accurate sentence>";
-    int32_t n_ctx = 1024;
-    int32_t max_tokens = 96;
+        "You are a sharp classroom board scribe. Distill the single most recent substantive "
+        "point into structured plain lines ending with END.";
+    int32_t n_ctx = 2048;
+    int32_t max_tokens = 192;
     int32_t n_threads = 4;
 
     for (int i = 1; i < argc; i++) {
@@ -208,9 +272,9 @@ int main(int argc, char **argv) {
         if (arg == "--model" && i + 1 < argc) {
             model_path = argv[++i];
         } else if (arg == "--ctx" && i + 1 < argc) {
-            n_ctx = std::max(512, std::min(4096, std::atoi(argv[++i])));
+            n_ctx = std::max(512, std::min(8192, std::atoi(argv[++i])));
         } else if (arg == "--max-tokens" && i + 1 < argc) {
-            max_tokens = std::max(32, std::min(256, std::atoi(argv[++i])));
+            max_tokens = std::max(32, std::min(512, std::atoi(argv[++i])));
         } else if (arg == "--threads" && i + 1 < argc) {
             n_threads = std::max(1, std::min(8, std::atoi(argv[++i])));
         } else if (arg == "--system-b64" && i + 1 < argc) {
@@ -270,6 +334,7 @@ int main(int argc, char **argv) {
         std::cout << "ERR failed to warm system prompt\n" << std::flush;
         return 4;
     }
+    bool prefix_cache_valid = true;
 
     // Build reusable greedy + mild repeat-penalty sampler chain for crisp, deterministic notes
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
@@ -287,9 +352,64 @@ int main(int argc, char **argv) {
             std::cout << "PONG\n" << std::flush;
             continue;
         }
+
+        if (line.rfind("CUSTOM ", 0) == 0) {
+            std::string args = line.substr(7);
+            size_t sp = args.find(' ');
+            if (sp == std::string::npos) {
+                std::cout << "ERR invalid CUSTOM arguments\n" << std::flush;
+                continue;
+            }
+            std::string custom_sys = base64_decode(args.substr(0, sp));
+            std::string custom_usr = base64_decode(args.substr(sp + 1));
+
+            std::string custom_prefix, custom_suffix;
+            build_template_split(model, custom_sys, custom_prefix, custom_suffix);
+            std::vector<llama_token> c_prefix_tokens = tokenize_string(vocab, custom_prefix, true, true);
+            std::vector<llama_token> c_user_tokens = tokenize_string(vocab, custom_usr + custom_suffix, false, true);
+
+            int32_t c_prefix_len = static_cast<int32_t>(c_prefix_tokens.size());
+            int32_t max_c_user_tokens = n_ctx - c_prefix_len - max_tokens - 16;
+            if (max_c_user_tokens < 64) max_c_user_tokens = 64;
+            if (static_cast<int32_t>(c_user_tokens.size()) > max_c_user_tokens) {
+                c_user_tokens.erase(
+                    c_user_tokens.begin(),
+                    c_user_tokens.begin() + (static_cast<int32_t>(c_user_tokens.size()) - max_c_user_tokens)
+                );
+            }
+
+            llama_memory_seq_rm(llama_get_memory(ctx), 0, 0, -1);
+            llama_sampler_reset(sampler);
+            prefix_cache_valid = false;
+
+            if (!decode_tokens(ctx, c_prefix_tokens, 0, static_cast<int32_t>(cparams.n_batch)) ||
+                !decode_tokens(ctx, c_user_tokens, c_prefix_len, static_cast<int32_t>(cparams.n_batch))) {
+                std::cout << "ERR decode failed\n" << std::flush;
+                continue;
+            }
+
+            int32_t cur_pos = c_prefix_len + static_cast<int32_t>(c_user_tokens.size());
+            std::string cleaned = generate_response(ctx, vocab, sampler, cur_pos, n_ctx, max_tokens);
+            std::cout << "OK " << base64_encode(cleaned) << "\n" << std::flush;
+
+            // Immediately re-warm the default DISTILL system prompt into KV cache for fast next capture.
+            llama_memory_seq_rm(llama_get_memory(ctx), 0, 0, -1);
+            prefix_cache_valid = decode_tokens(ctx, prefix_tokens, 0, static_cast<int32_t>(cparams.n_batch));
+            continue;
+        }
+
         if (line.rfind("DISTILL ", 0) != 0) {
             std::cout << "ERR unknown command\n" << std::flush;
             continue;
+        }
+
+        if (!prefix_cache_valid) {
+            llama_memory_seq_rm(llama_get_memory(ctx), 0, 0, -1);
+            if (!decode_tokens(ctx, prefix_tokens, 0, static_cast<int32_t>(cparams.n_batch))) {
+                std::cout << "ERR failed to rewarm system prompt\n" << std::flush;
+                continue;
+            }
+            prefix_cache_valid = true;
         }
 
         std::string user_prompt = base64_decode(line.substr(8));
@@ -316,41 +436,7 @@ int main(int argc, char **argv) {
         }
 
         int32_t cur_pos = prefix_len + static_cast<int32_t>(user_tokens.size());
-        std::string generated;
-        generated.reserve(256);
-
-        llama_batch single = llama_batch_init(1, 0, 1);
-        for (int32_t step = 0; step < max_tokens && cur_pos < n_ctx - 2; step++) {
-            llama_token next_tok = llama_sampler_sample(sampler, ctx, -1);
-            llama_sampler_accept(sampler, next_tok);
-
-            if (llama_vocab_is_eog(vocab, next_tok)) {
-                break;
-            }
-            generated += token_to_piece(vocab, next_tok);
-
-            // Early stop once both HEADING and TAKEAWAY lines are complete and a trailing newline arrives
-            if (generated.find("TAKEAWAY:") != std::string::npos) {
-                size_t tpos = generated.find("TAKEAWAY:");
-                if (generated.find('\n', tpos) != std::string::npos) {
-                    break;
-                }
-            }
-
-            single.token[0] = next_tok;
-            single.pos[0] = cur_pos++;
-            single.n_seq_id[0] = 1;
-            single.seq_id[0][0] = 0;
-            single.logits[0] = 1;
-            single.n_tokens = 1;
-
-            if (llama_decode(ctx, single) != 0) {
-                break;
-            }
-        }
-        llama_batch_free(single);
-
-        std::string cleaned = strip_think_blocks(generated);
+        std::string cleaned = generate_response(ctx, vocab, sampler, cur_pos, n_ctx, max_tokens);
         std::cout << "OK " << base64_encode(cleaned) << "\n" << std::flush;
     }
 

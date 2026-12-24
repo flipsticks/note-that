@@ -14,12 +14,16 @@ let package = Package(
         .target(
             name: "NoteThatCore",
             path: "Sources/NoteThatCore",
+            resources: [
+                .copy("Resources")
+            ],
             linkerSettings: [
                 .linkedFramework("Speech"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("FoundationModels"),
+                .linkedFramework("CoreText"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI")
             ]
