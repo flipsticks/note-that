@@ -15,29 +15,41 @@ final class NoteThatAppDelegate: NSObject, NSApplicationDelegate {
 /// Ensures SwiftUI `Window` instances opt into native macOS Full Screen (covering the menu bar & Dock)
 /// instead of only zooming beneath the menu bar.
 private struct WindowFullscreenConfigurator: NSViewRepresentable {
+    let minSize: NSSize
+
     func makeNSView(context: Context) -> NSView {
-        ConfiguringNSView()
+        let view = ConfiguringNSView()
+        view.minSize = minSize
+        return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        if let configuring = nsView as? ConfiguringNSView {
+            configuring.minSize = minSize
+        }
         if let window = nsView.window {
-            Self.applyFullscreenBehavior(to: window)
+            Self.applyWindowConfig(to: window, minSize: minSize)
         }
     }
 
-    private static func applyFullscreenBehavior(to window: NSWindow) {
+    private static func applyWindowConfig(to window: NSWindow, minSize: NSSize) {
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.collectionBehavior.remove(.fullScreenAuxiliary)
         window.collectionBehavior.remove(.fullScreenNone)
         window.styleMask.insert(.resizable)
         window.standardWindowButton(.zoomButton)?.isEnabled = true
+        if window.contentMinSize != minSize {
+            window.contentMinSize = minSize
+        }
     }
 
     private final class ConfiguringNSView: NSView {
+        var minSize: NSSize = NSSize(width: 560, height: 400)
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let window {
-                WindowFullscreenConfigurator.applyFullscreenBehavior(to: window)
+                WindowFullscreenConfigurator.applyWindowConfig(to: window, minSize: minSize)
             }
         }
     }
@@ -82,7 +94,7 @@ struct NoteThatApp: App {
                     openWindow(id: "projector-board")
                 }
             )
-            .background(WindowFullscreenConfigurator())
+            .background(WindowFullscreenConfigurator(minSize: NSSize(width: 860, height: 560)))
             .task {
                 appDelegate.controller = controller
                 keyMonitor.installIfNeeded(controller: controller) {
@@ -97,6 +109,7 @@ struct NoteThatApp: App {
         }
         .defaultSize(width: 1360, height: 860)
         .defaultPosition(.center)
+        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
 
@@ -296,7 +309,7 @@ struct NoteThatApp: App {
         // Window 2: Clean Projector Board (native macOS Full Screen enabled)
         Window("Note That — Board", id: "projector-board") {
             ProjectorBoardView(controller: controller)
-                .background(WindowFullscreenConfigurator())
+                .background(WindowFullscreenConfigurator(minSize: NSSize(width: 560, height: 400)))
                 .task {
                     appDelegate.controller = controller
                     keyMonitor.installIfNeeded(controller: controller) {
@@ -307,6 +320,7 @@ struct NoteThatApp: App {
         }
         .defaultSize(width: 1120, height: 740)
         .defaultPosition(.topTrailing)
+        .windowResizability(.contentMinSize)
 
         // Dedicated Settings window (⌘,)
         Settings {

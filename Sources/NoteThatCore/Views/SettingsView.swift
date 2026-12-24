@@ -191,7 +191,7 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 550, height: 790)
+        .frame(minWidth: 520, idealWidth: 550, minHeight: 500, idealHeight: 740)
     }
 
     @ViewBuilder

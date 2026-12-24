@@ -63,7 +63,7 @@ public final class AppUpdater {
 
     public var currentVersion: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "2.2.0"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "2.2.1"
     }
 
     public var availableRelease: ReleaseInfo? {

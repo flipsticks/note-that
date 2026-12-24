@@ -69,17 +69,17 @@ public struct DiagramPlaceholderView: View {
     }
 
     private var boxSize: CGSize {
-        let boxH = max(compact ? 110 : 180, slotHeight - 10)
-        let maxW = maxAvailableWidth ?? (compact ? 360 : 680)
+        let boxH = max(72, slotHeight - 10)
+        let maxW = max(64, maxAvailableWidth ?? (compact ? 360 : 680))
         switch diagram.shape {
         case .square:
-            let side = min(boxH, maxW)
+            let side = max(min(maxW, 64), min(boxH, maxW))
             return CGSize(width: side, height: side)
         case .rectangle:
             let width = min(maxW, boxH * 1.85)
-            return CGSize(width: Swift.max(120, width), height: boxH)
+            return CGSize(width: max(min(maxW, 100), width), height: boxH)
         case .circle:
-            let side = min(boxH, maxW)
+            let side = max(min(maxW, 64), min(boxH, maxW))
             return CGSize(width: side, height: side)
         }
     }
@@ -117,10 +117,11 @@ public struct DiagramPlaceholderView: View {
                     .font(boardFont.takeawayFont(size: (compact ? 13 : 19) * scale))
                     .foregroundStyle(theme.secondaryText)
                     .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.75)
                     .lineSpacing(compact ? 2 : 4)
-                    .padding(.horizontal, diagram.shape == .circle ? (compact ? 18 : 34) : (compact ? 14 : 24))
+                    .padding(.horizontal, diagram.shape == .circle ? (compact ? 14 : 26) : (compact ? 10 : 20))
             }
-            .padding(compact ? 8 : 14)
+            .padding(compact ? 8 : 12)
         }
         .frame(width: size.width, height: size.height)
         .frame(height: slotHeight, alignment: .center)
@@ -133,10 +134,56 @@ public struct DiagramPlaceholderView: View {
 /// - Class / Lesson Title (and Cornell column headers) are **pinned at the top** outside the ScrollView.
 /// - Every heading, bullet line, and differentiated note aligns squarely to adaptive ruled rows `R`.
 /// - Drawing placeholders reserve an exact **7 ruled rows**.
+private struct BoardLayoutMetrics {
+    let viewportWidth: CGFloat
+    let responsiveScale: CGFloat
+    let effectiveScale: CGFloat
+    let bodyFontSize: CGFloat
+    let headingFontSize: CGFloat
+    let diffFontSize: CGFloat
+    let titleFontSize: CGFloat
+    let columnHeaderFontSize: CGFloat
+    let rowHeight: CGFloat
+    let horizontalPadding: CGFloat
+    let maxContentWidth: CGFloat
+    let effectiveContentWidth: CGFloat
+    let cornellGap: CGFloat
+    let cornellDividerThickness: CGFloat
+    let cornellCueWidth: CGFloat
+    let cornellNotesWidth: CGFloat
+    let isCompact: Bool
+
+    init(
+        viewportWidth: CGFloat,
+        textScale: CGFloat,
+        boardFont: BoardFontStyle,
+        theme: BoardTheme,
+        layoutStyle: NoteLayoutStyle
+    ) {
+        self.viewportWidth = viewportWidth
+        let rScale = min(1.0, max(0.68, 0.72 + (viewportWidth - 560) / 400 * 0.28))
+        self.responsiveScale = rScale
+        self.effectiveScale = textScale * rScale
+        self.bodyFontSize = 22 * self.effectiveScale
+        self.headingFontSize = 25 * self.effectiveScale
+        self.diffFontSize = 18 * self.effectiveScale
+        self.titleFontSize = 26 * min(1.25, textScale) * rScale
+        self.columnHeaderFontSize = 13 * min(1.2, textScale) * rScale
+        self.rowHeight = boardFont.ruledRowHeight(bodySize: self.bodyFontSize, headingSize: self.headingFontSize)
+        self.horizontalPadding = floor(min(52, max(20, 20 + (viewportWidth - 560) / 440 * 32)))
+        self.maxContentWidth = layoutStyle == .cornell ? 1320 : 1080
+        self.effectiveContentWidth = min(self.maxContentWidth, max(240, viewportWidth - self.horizontalPadding * 2))
+        self.cornellGap = floor(min(34, max(16, 16 + (viewportWidth - 560) / 440 * 18)))
+        self.cornellDividerThickness = theme.isRuledPaper ? 2.0 : 1.25
+        self.cornellCueWidth = floor(self.effectiveContentWidth * (viewportWidth < 700 ? 0.34 : 0.33))
+        self.cornellNotesWidth = max(120, self.effectiveContentWidth - self.cornellCueWidth - self.cornellGap)
+        self.isCompact = viewportWidth < 760
+    }
+}
+
 public struct ProjectorBoardView: View {
     @Bindable var controller: ClassroomSessionController
-    @State private var viewportWidth: CGFloat = 960
-    @State private var viewportHeight: CGFloat = 600
+    @State private var scrollViewportHeight: CGFloat = 0
 
     public init(controller: ClassroomSessionController) {
         self.controller = controller
@@ -146,68 +193,64 @@ public struct ProjectorBoardView: View {
         controller.lessonTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var bodyFontSize: CGFloat { 22 * controller.textScale }
-    private var headingFontSize: CGFloat { 25 * controller.textScale }
-    private var diffFontSize: CGFloat { 18 * controller.textScale }
-
-    private var rowHeight: CGFloat {
-        controller.boardFont.ruledRowHeight(bodySize: bodyFontSize, headingSize: headingFontSize)
-    }
-
-    private var horizontalPadding: CGFloat { 52 }
-    private var maxContentWidth: CGFloat { controller.layoutStyle == .cornell ? 1320 : 1080 }
-
-    private var effectiveContentWidth: CGFloat {
-        min(maxContentWidth, max(360, viewportWidth - horizontalPadding * 2))
-    }
-
-    private var cornellGap: CGFloat { 34 }
-    private var cornellDividerThickness: CGFloat { controller.theme.isRuledPaper ? 2.0 : 1.25 }
-    private var cornellCueWidth: CGFloat { floor(effectiveContentWidth * 0.33) }
-    private var cornellNotesWidth: CGFloat { max(180, effectiveContentWidth - cornellCueWidth - cornellGap) }
-
     public var body: some View {
-        ZStack(alignment: .topTrailing) {
-            controller.theme.canvasColor
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            let viewportWidth = max(320, geo.size.width)
+            let viewportHeight = max(240, geo.size.height)
+            let metrics = BoardLayoutMetrics(
+                viewportWidth: viewportWidth,
+                textScale: controller.textScale,
+                boardFont: controller.boardFont,
+                theme: controller.theme,
+                layoutStyle: controller.layoutStyle
+            )
 
-            if controller.isReviewMode {
-                reviewPresentationBody
-                    .transition(.opacity)
-            } else {
-                liveBoardBody
-                    .transition(.opacity)
-            }
+            ZStack(alignment: .topTrailing) {
+                controller.theme.canvasColor
+                    .ignoresSafeArea()
 
-            if trimmedTitle.isEmpty && !controller.isReviewMode {
-                ProcessingIndicatorLight(
-                    isOn: controller.isAnyProcessingActive,
-                    onColor: controller.theme.indicatorOnColor,
-                    offColor: controller.theme.indicatorOffColor,
-                    size: 10,
-                    hideWhenOff: true
-                )
-                .padding(.top, 20)
-                .padding(.trailing, 26)
+                if controller.isReviewMode {
+                    reviewPresentationBody(metrics: metrics, viewportHeight: viewportHeight)
+                        .transition(.opacity)
+                } else {
+                    liveBoardBody(metrics: metrics, viewportHeight: viewportHeight)
+                        .transition(.opacity)
+                }
+
+                if trimmedTitle.isEmpty && !controller.isReviewMode {
+                    ProcessingIndicatorLight(
+                        isOn: controller.isAnyProcessingActive,
+                        onColor: controller.theme.indicatorOnColor,
+                        offColor: controller.theme.indicatorOffColor,
+                        size: 10,
+                        hideWhenOff: true
+                    )
+                    .padding(.top, metrics.isCompact ? 14 : 20)
+                    .padding(.trailing, metrics.isCompact ? 18 : 26)
+                }
             }
+            .frame(width: viewportWidth, height: viewportHeight, alignment: .topLeading)
+            .clipped()
         }
         .preferredColorScheme(controller.theme.preferredColorScheme)
-        .frame(minWidth: 680, minHeight: 460)
+        .frame(minWidth: 560, minHeight: 400)
     }
 
     // MARK: - Live Board (Pinned Title + Scroll-Synced Ruled Grid)
 
-    private var liveBoardBody: some View {
-        let R = rowHeight
+    private func liveBoardBody(metrics: BoardLayoutMetrics, viewportHeight: CGFloat) -> some View {
+        let R = metrics.rowHeight
+        let minCanvasHeight = scrollViewportHeight > 80 ? scrollViewportHeight : max(240, viewportHeight - 100)
         return VStack(spacing: 0) {
             // PINNED HEADER (stays fixed while notes scroll underneath!)
             VStack(spacing: 0) {
                 if !trimmedTitle.isEmpty {
-                    HStack(alignment: .center, spacing: 16) {
+                    HStack(alignment: .center, spacing: 14) {
                         Text(trimmedTitle)
-                            .font(controller.boardFont.titleFont(size: 26 * min(1.25, controller.textScale)))
+                            .font(controller.boardFont.titleFont(size: metrics.titleFontSize))
                             .foregroundStyle(controller.theme.primaryText)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
 
                         Spacer()
 
@@ -219,43 +262,37 @@ public struct ProjectorBoardView: View {
                             hideWhenOff: true
                         )
                     }
-                    .frame(maxWidth: maxContentWidth, alignment: .leading)
-                    .padding(.horizontal, horizontalPadding)
-                    .padding(.top, 24)
-                    .padding(.bottom, 14)
+                    .frame(width: metrics.effectiveContentWidth, alignment: .leading)
+                    .padding(.top, metrics.isCompact ? 16 : 24)
+                    .padding(.bottom, metrics.isCompact ? 10 : 14)
 
                     Rectangle()
                         .fill(controller.theme.borderRuleColor)
-                        .frame(height: controller.theme.isRuledPaper ? 2.0 : 1.25)
-                        .frame(maxWidth: maxContentWidth)
-                        .padding(.horizontal, horizontalPadding)
+                        .frame(width: metrics.effectiveContentWidth, height: controller.theme.isRuledPaper ? 2.0 : 1.25)
                 }
 
                 if controller.layoutStyle == .cornell {
                     HStack(alignment: .center, spacing: 0) {
                         Text("Headings")
-                            .font(.system(size: 13 * min(1.2, controller.textScale), weight: .semibold))
+                            .font(.system(size: metrics.columnHeaderFontSize, weight: .semibold))
                             .foregroundStyle(controller.theme.mutedText)
-                            .frame(width: cornellCueWidth, alignment: .leading)
+                            .frame(width: metrics.cornellCueWidth, alignment: .leading)
 
                         Rectangle()
                             .fill(controller.theme.borderRuleColor)
-                            .frame(width: cornellDividerThickness, height: 32)
-                            .padding(.horizontal, (cornellGap - cornellDividerThickness) / 2)
+                            .frame(width: metrics.cornellDividerThickness, height: metrics.isCompact ? 26 : 32)
+                            .padding(.horizontal, (metrics.cornellGap - metrics.cornellDividerThickness) / 2)
 
                         Text("Notes")
-                            .font(.system(size: 13 * min(1.2, controller.textScale), weight: .semibold))
+                            .font(.system(size: metrics.columnHeaderFontSize, weight: .semibold))
                             .foregroundStyle(controller.theme.mutedText)
-                            .frame(width: cornellNotesWidth, alignment: .leading)
+                            .frame(width: metrics.cornellNotesWidth, alignment: .leading)
                     }
-                    .frame(maxWidth: maxContentWidth, alignment: .leading)
-                    .padding(.horizontal, horizontalPadding)
+                    .frame(width: metrics.effectiveContentWidth, alignment: .leading)
 
                     Rectangle()
                         .fill(controller.theme.isRuledPaper ? controller.theme.borderRuleColor.opacity(0.65) : controller.theme.dividerColor)
-                        .frame(height: 1)
-                        .frame(maxWidth: maxContentWidth)
-                        .padding(.horizontal, horizontalPadding)
+                        .frame(width: metrics.effectiveContentWidth, height: 1)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -271,44 +308,42 @@ public struct ProjectorBoardView: View {
                             lineSpacing: R,
                             drawRows: controller.theme.isRuledPaper
                         )
-                        .frame(maxWidth: .infinity, minHeight: max(viewportHeight - 90, R * 16))
+                        .frame(maxWidth: .infinity, minHeight: max(minCanvasHeight, R * 12))
 
                         // Centered content block aligned strictly to row multiples of R
                         Group {
                             switch controller.layoutStyle {
                             case .standard:
-                                standardBody(rowHeight: R)
+                                standardBody(metrics: metrics)
                             case .cornell:
-                                cornellBody(rowHeight: R)
+                                cornellBody(metrics: metrics)
                             }
                         }
-                        .frame(width: effectiveContentWidth, alignment: .leading)
-                        .padding(.horizontal, horizontalPadding)
+                        .frame(width: metrics.effectiveContentWidth, alignment: .leading)
                         .padding(.bottom, R * 3)
-                        .frame(maxWidth: .infinity, minHeight: max(viewportHeight - 90, R * 16), alignment: .top)
+                        .frame(maxWidth: .infinity, minHeight: max(minCanvasHeight, R * 12), alignment: .top)
                         .background(alignment: .top) {
                             if controller.layoutStyle == .cornell {
                                 // Continuous vertical Cornell border line running down the full scroll height
                                 HStack(spacing: 0) {
-                                    Color.clear.frame(width: cornellCueWidth)
+                                    Color.clear.frame(width: metrics.cornellCueWidth)
                                     Rectangle()
                                         .fill(controller.theme.borderRuleColor)
-                                        .frame(width: cornellDividerThickness)
-                                        .padding(.horizontal, (cornellGap - cornellDividerThickness) / 2)
-                                    Color.clear.frame(width: cornellNotesWidth)
+                                        .frame(width: metrics.cornellDividerThickness)
+                                        .padding(.horizontal, (metrics.cornellGap - metrics.cornellDividerThickness) / 2)
+                                    Color.clear.frame(width: metrics.cornellNotesWidth)
                                 }
-                                .frame(width: effectiveContentWidth)
+                                .frame(width: metrics.effectiveContentWidth)
                                 .frame(maxHeight: .infinity)
                                 .allowsHitTesting(false)
                             }
                         }
                     }
                 }
-                .onGeometryChange(for: CGSize.self) { proxy in
-                    proxy.size
-                } action: { newSize in
-                    if newSize.width > 200 { viewportWidth = newSize.width }
-                    if newSize.height > 120 { viewportHeight = newSize.height }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if newHeight > 80 { scrollViewportHeight = newHeight }
                 }
                 .onChange(of: controller.newestPointID) { _, newPointID in
                     if let newPointID {
@@ -334,7 +369,7 @@ public struct ProjectorBoardView: View {
     // MARK: - Standard Single-Column Board
 
     @ViewBuilder
-    private func standardBody(rowHeight R: CGFloat) -> some View {
+    private func standardBody(metrics: BoardLayoutMetrics) -> some View {
         if !controller.notes.isEmpty {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(controller.notes.enumerated()), id: \.element.id) { index, note in
@@ -345,12 +380,12 @@ public struct ProjectorBoardView: View {
                         newestPointID: controller.newestPointID,
                         theme: controller.theme,
                         boardFont: controller.boardFont,
-                        textScale: controller.textScale,
-                        headingSize: headingFontSize,
-                        bodySize: bodyFontSize,
-                        diffSize: diffFontSize,
-                        rowHeight: R,
-                        maxContentWidth: effectiveContentWidth,
+                        textScale: metrics.effectiveScale,
+                        headingSize: metrics.headingFontSize,
+                        bodySize: metrics.bodyFontSize,
+                        diffSize: metrics.diffFontSize,
+                        rowHeight: metrics.rowHeight,
+                        maxContentWidth: metrics.effectiveContentWidth,
                         showNumbers: controller.showNumbers,
                         showTakeaways: controller.showTakeaways,
                         showDifferentiatedNote: controller.showDifferentiatedNote,
@@ -365,7 +400,7 @@ public struct ProjectorBoardView: View {
 
     // MARK: - Cornell Two-Column Board
 
-    private func cornellBody(rowHeight R: CGFloat) -> some View {
+    private func cornellBody(metrics: BoardLayoutMetrics) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(controller.notes.enumerated()), id: \.element.id) { index, note in
                 CornellSectionRow(
@@ -375,17 +410,17 @@ public struct ProjectorBoardView: View {
                     newestPointID: controller.newestPointID,
                     theme: controller.theme,
                     boardFont: controller.boardFont,
-                    textScale: controller.textScale,
-                    headingSize: headingFontSize,
-                    bodySize: bodyFontSize,
-                    diffSize: diffFontSize,
-                    rowHeight: R,
+                    textScale: metrics.effectiveScale,
+                    headingSize: metrics.headingFontSize,
+                    bodySize: metrics.bodyFontSize,
+                    diffSize: metrics.diffFontSize,
+                    rowHeight: metrics.rowHeight,
                     showNumbers: controller.showNumbers,
                     showTakeaways: controller.showTakeaways,
                     showDifferentiatedNote: controller.showDifferentiatedNote,
-                    cueWidth: cornellCueWidth,
-                    notesWidth: cornellNotesWidth,
-                    gap: cornellGap
+                    cueWidth: metrics.cornellCueWidth,
+                    notesWidth: metrics.cornellNotesWidth,
+                    gap: metrics.cornellGap
                 )
                 .id(note.id)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -396,32 +431,38 @@ public struct ProjectorBoardView: View {
     // MARK: - Lesson Review Slide View (PowerPoint-style Recall)
 
     @ViewBuilder
-    private var reviewPresentationBody: some View {
+    private func reviewPresentationBody(metrics: BoardLayoutMetrics, viewportHeight: CGFloat) -> some View {
         if let section = controller.currentReviewSection {
             let safeIndex = min(max(0, controller.reviewIndex), max(0, controller.notes.count - 1))
-            let R = rowHeight
+            let R = metrics.rowHeight
+            let minCanvasHeight = scrollViewportHeight > 80 ? scrollViewportHeight : max(240, viewportHeight - 100)
+            let slideHorizontalPadding = floor(min(64, max(24, metrics.horizontalPadding * 1.15)))
+            let slideHeadingSize = 48 * min(1.25, controller.textScale) * metrics.responsiveScale
+            let slideBodySize = 28 * min(1.2, controller.textScale) * metrics.responsiveScale
+            let vocabBadgeSize = 12.5 * min(1.2, controller.textScale) * metrics.responsiveScale
+
             VStack(spacing: 0) {
                 HStack(alignment: .center, spacing: 14) {
                     Text(trimmedTitle.isEmpty ? "Lesson Review" : trimmedTitle)
-                        .font(controller.boardFont.takeawayFont(size: 16 * min(1.2, controller.textScale)))
+                        .font(controller.boardFont.takeawayFont(size: 16 * min(1.2, controller.textScale) * metrics.responsiveScale))
                         .foregroundStyle(controller.theme.mutedText)
                         .lineLimit(1)
 
                     Spacer()
 
                     Text("Topic \(safeIndex + 1) of \(controller.notes.count)")
-                        .font(.system(size: 14 * min(1.15, controller.textScale), weight: .semibold))
+                        .font(.system(size: 14 * min(1.15, controller.textScale) * metrics.responsiveScale, weight: .semibold))
                         .foregroundStyle(controller.theme.accentColor)
                         .monospacedDigit()
                 }
-                .padding(.horizontal, 56)
-                .padding(.top, 30)
-                .padding(.bottom, 14)
+                .padding(.horizontal, metrics.horizontalPadding)
+                .padding(.top, metrics.isCompact ? 18 : 30)
+                .padding(.bottom, metrics.isCompact ? 10 : 14)
 
                 Rectangle()
                     .fill(controller.theme.borderRuleColor)
                     .frame(height: controller.theme.isRuledPaper ? 2.0 : 1.25)
-                    .padding(.horizontal, 56)
+                    .padding(.horizontal, metrics.horizontalPadding)
 
                 ScrollView {
                     ZStack(alignment: .top) {
@@ -430,13 +471,13 @@ public struct ProjectorBoardView: View {
                             lineSpacing: R,
                             drawRows: controller.theme.isRuledPaper
                         )
-                        .frame(maxWidth: .infinity, minHeight: max(viewportHeight - 90, R * 16))
+                        .frame(maxWidth: .infinity, minHeight: max(minCanvasHeight, R * 12))
 
                         VStack(spacing: R) {
                             VStack(spacing: 12) {
                                 if section.isVocabulary {
                                     Text("VOCABULARY")
-                                        .font(.system(size: 12.5 * min(1.2, controller.textScale), weight: .bold))
+                                        .font(.system(size: vocabBadgeSize, weight: .bold))
                                         .tracking(1.1)
                                         .foregroundStyle(controller.theme.vocabHighlightBorder)
                                         .padding(.horizontal, 12)
@@ -448,12 +489,12 @@ public struct ProjectorBoardView: View {
 
                                 Text(section.heading)
                                     .font(section.isVocabulary
-                                          ? controller.boardFont.vocabHeadingFont(size: 48 * min(1.25, controller.textScale))
-                                          : controller.boardFont.headingFont(size: 48 * min(1.25, controller.textScale)))
+                                          ? controller.boardFont.vocabHeadingFont(size: slideHeadingSize)
+                                          : controller.boardFont.headingFont(size: slideHeadingSize))
                                     .fontWeight(section.isVocabulary ? .bold : .regular)
                                     .foregroundStyle(controller.theme.primaryText)
                                     .multilineTextAlignment(.center)
-                                    .lineSpacing(6 * controller.textScale)
+                                    .lineSpacing(6 * metrics.effectiveScale)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .padding(.horizontal, section.isVocabulary ? 18 : 0)
                                     .padding(.vertical, section.isVocabulary ? 6 : 0)
@@ -464,7 +505,7 @@ public struct ProjectorBoardView: View {
                                         }
                                     }
                             }
-                            .frame(maxWidth: 1020)
+                            .frame(maxWidth: min(1020, metrics.effectiveContentWidth))
                             .padding(.top, R)
 
                             if controller.isReviewAnswerRevealed {
@@ -477,10 +518,10 @@ public struct ProjectorBoardView: View {
                                                     diagram: diagram,
                                                     theme: controller.theme,
                                                     boardFont: controller.boardFont,
-                                                    scale: min(1.15, controller.textScale),
+                                                    scale: min(1.15, controller.textScale) * metrics.responsiveScale,
                                                     compact: false,
                                                     rowHeight: R,
-                                                    maxAvailableWidth: min(720, effectiveContentWidth)
+                                                    maxAvailableWidth: min(720, metrics.effectiveContentWidth)
                                                 )
                                                 Spacer()
                                             }
@@ -490,14 +531,14 @@ public struct ProjectorBoardView: View {
                                                 HStack(alignment: .firstTextBaseline, spacing: (section.isVocabulary && section.points.count == 1) ? 0 : 14) {
                                                     if !(section.isVocabulary && section.points.count == 1) {
                                                         Text("•")
-                                                            .font(controller.boardFont.headingFont(size: 28 * controller.textScale))
+                                                            .font(controller.boardFont.headingFont(size: 28 * metrics.effectiveScale))
                                                             .foregroundStyle(controller.theme.accentColor)
                                                     }
 
                                                     Text(trimmed)
-                                                        .font(controller.boardFont.takeawayFont(size: 28 * min(1.2, controller.textScale)))
+                                                        .font(controller.boardFont.takeawayFont(size: slideBodySize))
                                                         .foregroundStyle(controller.theme.secondaryText)
-                                                        .lineSpacing(6 * controller.textScale)
+                                                        .lineSpacing(6 * metrics.effectiveScale)
                                                         .fixedSize(horizontal: false, vertical: true)
                                                 }
                                             }
@@ -506,34 +547,35 @@ public struct ProjectorBoardView: View {
 
                                     if section.points.isEmpty {
                                         Text(section.isVocabulary ? "No definition captured yet." : "No points captured under this heading yet.")
-                                            .font(controller.boardFont.takeawayFont(size: 22 * controller.textScale))
+                                            .font(controller.boardFont.takeawayFont(size: 22 * metrics.effectiveScale))
                                             .foregroundStyle(controller.theme.mutedText)
                                     }
                                 }
-                                .frame(maxWidth: 920, alignment: .leading)
+                                .frame(maxWidth: min(920, metrics.effectiveContentWidth), alignment: .leading)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                             } else {
                                 RoundedRectangle(cornerRadius: 12)
                                     .stroke(controller.theme.borderRuleColor.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [6, 6]))
-                                    .frame(width: 300, height: 48)
+                                    .frame(maxWidth: min(320, metrics.effectiveContentWidth), minHeight: 48)
                                     .overlay {
                                         Text(section.isVocabulary ? "What does this word mean?" : "What did we note here?")
-                                            .font(controller.boardFont.takeawayFont(size: 16 * min(1.15, controller.textScale)))
+                                            .font(controller.boardFont.takeawayFont(size: 16 * min(1.15, controller.textScale) * metrics.responsiveScale))
                                             .foregroundStyle(controller.theme.mutedText)
+                                            .multilineTextAlignment(.center)
+                                            .padding(.horizontal, 18)
                                     }
                                     .transition(.opacity)
                             }
                         }
-                        .padding(.horizontal, 64)
+                        .padding(.horizontal, slideHorizontalPadding)
                         .padding(.bottom, R * 2)
                         .frame(maxWidth: .infinity)
                     }
                 }
-                .onGeometryChange(for: CGSize.self) { proxy in
-                    proxy.size
-                } action: { newSize in
-                    if newSize.width > 200 { viewportWidth = newSize.width }
-                    if newSize.height > 120 { viewportHeight = newSize.height }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if newHeight > 80 { scrollViewportHeight = newHeight }
                 }
             }
         }
