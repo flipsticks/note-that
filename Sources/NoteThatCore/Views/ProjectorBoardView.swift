@@ -454,6 +454,7 @@ public struct ProjectorBoardView: View {
                         .font(.system(size: 14 * min(1.15, controller.textScale) * metrics.responsiveScale, weight: .semibold))
                         .foregroundStyle(controller.theme.accentColor)
                         .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, metrics.horizontalPadding)
                 .padding(.top, metrics.isCompact ? 18 : 30)

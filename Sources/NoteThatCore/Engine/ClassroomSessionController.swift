@@ -120,6 +120,7 @@ public final class ClassroomSessionController {
     public var audioLevel: Float = 0
     public var voiceMode: VoiceInteractionMode = .normal
     public var liveEditInstructionDraft: String = ""
+    public var livePendingCommandDraft: String = ""
     public var pendingForceNewHeading: Bool = false
     public var pendingVocabCapture: Bool = false
     /// Full session transcript retained in RAM until the user clears it or quits.
@@ -209,6 +210,39 @@ public final class ClassroomSessionController {
     public var selectedMicrophoneID: AudioDeviceID?
 
     // MARK: - Undo & Session State
+    private struct PendingVoiceCommand: Sendable {
+        let command: VoiceCommandType
+        let earlierContext: String
+        let pastSinceLastCapture: String
+        var beforeTextInTriggerUtterance: String
+        var futureFinalizedUtterances: [String]
+        var futureLiveText: String
+        var isSameUtterance: Bool
+        let triggerTimestamp: Date
+        let fullTriggerUtterance: String
+
+        var combinedPastText: String {
+            let pastBuf = pastSinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines)
+            let before = beforeTextInTriggerUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
+            if before.isEmpty { return pastBuf }
+            if pastBuf.isEmpty { return before }
+            if pastBuf.localizedCaseInsensitiveContains(before) { return pastBuf }
+            return "\(pastBuf) \(before)"
+        }
+
+        var combinedFutureText: String {
+            (futureFinalizedUtterances + [futureLiveText])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
+
+        var hasPastContext: Bool {
+            let minLen: Int = (command == .newTopic) ? 12 : 4
+            return combinedPastText.count >= minLen
+        }
+    }
+
     private var undoStack: [BoardSnapshot] = []
     private let maxUndoDepth = 30
     private var lastAddedTarget: LastAddedTarget?
@@ -225,12 +259,14 @@ public final class ClassroomSessionController {
     private var editBufferUtterances: [String] = []
     private var pendingTrailingEditCandidate: String = ""
     private var currentEditIsSameUtterance: Bool = false
+    private var pendingCommand: PendingVoiceCommand?
     private var lastExactSystemTokens: Int = 420
     private var lastMaxContextTokens: Int = 8192
 
     private var levelPollingTask: Task<Void, Never>?
     private var volatileTriggerTask: Task<Void, Never>?
     private var editCommitTask: Task<Void, Never>?
+    private var commandCommitTask: Task<Void, Never>?
     private var contextRefreshTask: Task<Void, Never>?
     private var autoSaveTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
@@ -316,6 +352,16 @@ public final class ClassroomSessionController {
     public var isListeningForEdit: Bool {
         if case .listeningForEdit = voiceMode { return true }
         return false
+    }
+
+    public var isCollectingVoiceCommand: Bool {
+        if case .collectingCommand = voiceMode { return true }
+        return false
+    }
+
+    public var activeCollectingCommand: VoiceCommandType? {
+        if case .collectingCommand(let command, _, _) = voiceMode { return command }
+        return nil
     }
 
     public var isAnyProcessingActive: Bool {
@@ -502,6 +548,7 @@ public final class ClassroomSessionController {
     public func shutdown() {
         volatileTriggerTask?.cancel()
         editCommitTask?.cancel()
+        commandCommitTask?.cancel()
         levelPollingTask?.cancel()
         contextRefreshTask?.cancel()
         autoSaveTask?.cancel()
@@ -782,17 +829,21 @@ public final class ClassroomSessionController {
         volatileTriggerTask = nil
         editCommitTask?.cancel()
         editCommitTask = nil
+        commandCommitTask?.cancel()
+        commandCommitTask = nil
         levelPollingTask?.cancel()
         levelPollingTask = nil
         audioLevel = 0
         currentUtteranceConsumedOccurrence = 0
 
-        if isListeningForEdit {
+        if isListeningForEdit || isCollectingVoiceCommand {
             voiceMode = .normal
             liveEditInstructionDraft = ""
+            livePendingCommandDraft = ""
             editBufferUtterances.removeAll()
             pendingTrailingEditCandidate = ""
             currentEditIsSameUtterance = false
+            pendingCommand = nil
         }
 
         let trailing = liveInProgressText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -868,6 +919,10 @@ public final class ClassroomSessionController {
         Task {
             if isListeningForEdit {
                 await commitVoiceEditInstruction()
+                return
+            }
+            if isCollectingVoiceCommand {
+                await commitPendingCommand()
                 return
             }
 
@@ -1009,6 +1064,10 @@ public final class ClassroomSessionController {
         volatileTriggerTask = nil
         editCommitTask?.cancel()
         editCommitTask = nil
+        commandCommitTask?.cancel()
+        commandCommitTask = nil
+        pendingCommand = nil
+        livePendingCommandDraft = ""
 
         let cleanedInitial = initialText.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedTrailing = trailingCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1048,6 +1107,7 @@ public final class ClassroomSessionController {
         editCommitTask?.cancel()
         editCommitTask = nil
 
+        let trailingContext = pendingTrailingEditCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
         let chosen = (overrideInstruction ?? liveEditInstructionDraft)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1081,9 +1141,23 @@ public final class ClassroomSessionController {
         // Single clean [EDIT] entry in the transcript log
         appendLiveTranscriptEntry(chosen, at: Date(), triggeredNote: true, commandKind: .edit)
 
+        let recentBuf = transcriptBuffer.fullRecentContext(windowSeconds: min(contextWindowSeconds, 120))
+        let combinedEditContext: String
+        if !trailingContext.isEmpty && !chosen.isEmpty && trailingContext != chosen {
+            if recentBuf.localizedCaseInsensitiveContains(trailingContext) {
+                combinedEditContext = "Context right before edit cue:\n\(trailingContext)\n\nRecent speech:\n\(recentBuf)"
+            } else {
+                combinedEditContext = [recentBuf, "Context right before edit cue: \(trailingContext)"]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n\n")
+            }
+        } else {
+            combinedEditContext = recentBuf
+        }
+
         let edit = await noteDistiller.editBoard(
             instruction: chosen,
-            recentTranscript: transcriptBuffer.fullRecentContext(windowSeconds: min(contextWindowSeconds, 120)),
+            recentTranscript: combinedEditContext,
             currentSections: notes,
             lessonTitle: lessonTitle
         )
@@ -1598,6 +1672,13 @@ public final class ClassroomSessionController {
 
     public func clearBoard() {
         guard !notes.isEmpty else { return }
+        commandCommitTask?.cancel()
+        commandCommitTask = nil
+        pendingCommand = nil
+        livePendingCommandDraft = ""
+        if isCollectingVoiceCommand {
+            voiceMode = .normal
+        }
         pushUndoSnapshot()
         withAnimation(.easeInOut(duration: 0.2)) {
             notes.removeAll()
@@ -1744,6 +1825,10 @@ public final class ClassroomSessionController {
         if keyCode == 53 {
             if isListeningForEdit {
                 cancelVoiceEditMode()
+                return true
+            }
+            if isCollectingVoiceCommand {
+                cancelPendingCommand()
                 return true
             }
             if pendingVocabCapture {
@@ -1903,7 +1988,7 @@ public final class ClassroomSessionController {
     private func handleSpeechUpdate(_ update: SpeechUpdate) {
         guard listeningState.isActivelyListening else { return }
 
-        // Route speech cleanly into the active edit draft, stripping any repeated trigger phrase.
+        // 1. Route speech cleanly into the active edit draft, stripping any repeated trigger phrase.
         if isListeningForEdit {
             let cleanPiece = currentEditIsSameUtterance
                 ? commandDetector.stripLeadingCommandPhrase(from: update.text, command: .edit)
@@ -1938,6 +2023,123 @@ public final class ClassroomSessionController {
             return
         }
 
+        // 2. Unified past + silence-gated future collection for note / draw / vocab / newTopic.
+        if case .collectingCommand(let activeCmd, _, _) = voiceMode {
+            guard var pending = pendingCommand else {
+                voiceMode = .normal
+                livePendingCommandDraft = ""
+                return
+            }
+
+            var futurePiece = ""
+            if pending.isSameUtterance {
+                if let latest = commandDetector.scanLatest(in: update.text) {
+                    if latest.command == activeCmd {
+                        pending.beforeTextInTriggerUtterance = latest.textBeforePhrase
+                        futurePiece = latest.textAfterPhrase
+                    } else if latest.command == .edit {
+                        let trailing = [pending.combinedPastText, latest.textBeforePhrase]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " ")
+                        commandCommitTask?.cancel()
+                        commandCommitTask = nil
+                        pendingCommand = nil
+                        livePendingCommandDraft = ""
+                        liveInProgressText = ""
+                        currentEditIsSameUtterance = true
+                        enterVoiceEditMode(initialText: latest.textAfterPhrase, trailingCandidate: trailing)
+                        return
+                    } else {
+                        futurePiece = commandDetector.stripLeadingCommandPhrase(from: update.text, command: activeCmd)
+                    }
+                } else {
+                    futurePiece = commandDetector.stripLeadingCommandPhrase(from: update.text, command: activeCmd)
+                }
+            } else {
+                futurePiece = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                let lowerFuture = futurePiece.lowercased()
+                    .trimmingCharacters(in: CharacterSet(charactersIn: ".!?, "))
+                if lowerFuture == "never mind" || lowerFuture == "nevermind" || lowerFuture == "cancel" || lowerFuture == "cancel that" {
+                    cancelPendingCommand()
+                    return
+                }
+
+                // Detect a follow-up voice command spoken before the silence timer expired.
+                if let subMatch = commandDetector.scanLatest(in: futurePiece) {
+                    if subMatch.command == .note && subMatch.textAfterPhrase.isEmpty && activeCmd != .note {
+                        if !subMatch.textBeforePhrase.isEmpty {
+                            pending.futureFinalizedUtterances.append(subMatch.textBeforePhrase)
+                        }
+                        pending.futureLiveText = ""
+                        pendingCommand = pending
+                        livePendingCommandDraft = pending.combinedFutureText
+                        let popped = popPendingCommand()
+                        Task { [weak self] in
+                            guard let self, let popped else { return }
+                            await self.executePendingCommand(popped)
+                        }
+                        return
+                    } else if subMatch.command == .scrub && subMatch.textAfterPhrase.isEmpty {
+                        cancelPendingCommand()
+                        return
+                    } else if subMatch.command != activeCmd {
+                        if !subMatch.textBeforePhrase.isEmpty {
+                            pending.futureFinalizedUtterances.append(subMatch.textBeforePhrase)
+                        }
+                        pending.futureLiveText = ""
+                        pendingCommand = pending
+                        let nestedRaw = futurePiece
+                        let nestedAt = update.timestamp
+                        let nestedFinal = update.isFinal
+                        let popped = popPendingCommand()
+                        Task { [weak self] in
+                            guard let self else { return }
+                            if let popped {
+                                await self.executePendingCommand(popped)
+                            }
+                            self.currentUtteranceConsumedOccurrence = 0
+                            await self.processCommandIfNew(
+                                text: nestedRaw,
+                                at: nestedAt,
+                                isFinal: nestedFinal,
+                                commitEntry: true
+                            )
+                        }
+                        return
+                    }
+                }
+            }
+
+            if update.isFinal {
+                if !futurePiece.isEmpty {
+                    pending.futureFinalizedUtterances.append(futurePiece)
+                }
+                pending.futureLiveText = ""
+                pending.isSameUtterance = false
+                currentUtteranceConsumedOccurrence = 0
+                liveInProgressText = ""
+            } else {
+                pending.futureLiveText = futurePiece
+                liveInProgressText = update.text
+            }
+
+            pendingCommand = pending
+            livePendingCommandDraft = pending.combinedFutureText
+
+            let delayMs: Int
+            if !pending.combinedFutureText.isEmpty {
+                delayMs = update.isFinal ? 1350 : 1700
+            } else if pending.hasPastContext {
+                delayMs = update.isFinal ? 950 : 1300
+            } else {
+                delayMs = 4500
+            }
+            scheduleCommandCommitTimer(delayMs: delayMs)
+            return
+        }
+
+        // 3. Normal listening: watch for any trigger command.
         if !update.isFinal {
             liveInProgressText = update.text
 
@@ -1946,20 +2148,11 @@ public final class ClassroomSessionController {
                 volatileTriggerTask?.cancel()
                 let capturedText = update.text
                 let capturedAt = update.timestamp
-                let settleMs: Int = {
-                    switch match.command {
-                    case .note: return 1050
-                    case .draw: return 1100
-                    case .newTopic: return 850
-                    case .vocab: return 1400
-                    case .scrub: return 450
-                    case .edit: return 350
-                    }
-                }()
+                let settleMs: Int = match.command == .scrub ? 500 : 350
                 volatileTriggerTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(settleMs))
                     guard let self, !Task.isCancelled else { return }
-                    await self.processCommandIfNew(text: capturedText, at: capturedAt, commitEntry: true)
+                    await self.processCommandIfNew(text: capturedText, at: capturedAt, isFinal: false, commitEntry: true)
                 }
             }
             return
@@ -1974,6 +2167,7 @@ public final class ClassroomSessionController {
             let hadNewCommand = await self.processCommandIfNew(
                 text: update.text,
                 at: update.timestamp,
+                isFinal: true,
                 commitEntry: true
             )
             if !hadNewCommand {
@@ -2000,7 +2194,9 @@ public final class ClassroomSessionController {
                     self.refreshEstimatedContextMetrics()
                 }
             }
-            self.currentUtteranceConsumedOccurrence = 0
+            if !self.isCollectingVoiceCommand {
+                self.currentUtteranceConsumedOccurrence = 0
+            }
         }
     }
 
@@ -2008,6 +2204,7 @@ public final class ClassroomSessionController {
     private func processCommandIfNew(
         text: String,
         at timestamp: Date,
+        isFinal: Bool,
         commitEntry: Bool
     ) async -> Bool {
         guard let match = commandDetector.scanLatest(in: text),
@@ -2040,99 +2237,180 @@ public final class ClassroomSessionController {
                     .joined(separator: " ")
             }
             liveInProgressText = ""
-            currentEditIsSameUtterance = true
+            currentEditIsSameUtterance = !isFinal
             enterVoiceEditMode(initialText: match.textAfterPhrase, trailingCandidate: trailingCandidate)
             return true
 
-        case .draw:
-            pendingVocabCapture = false
-            if !match.textBeforePhrase.isEmpty {
-                transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
-            }
-            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
-            transcriptBuffer.markNoteCaptured(at: timestamp)
-            if commitEntry {
-                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .diagram)
-                liveInProgressText = ""
-            }
-            await captureAndDistillDraw(
-                earlierContext: split.earlierContext,
-                recentTranscript: split.sinceLastCapture,
-                highlightedAfterPhrase: match.textAfterPhrase
-            )
+        case .note, .draw, .vocab, .newTopic:
+            beginPendingCommand(match: match, fullText: text, isFinal: isFinal, timestamp: timestamp)
             return true
+        }
+    }
 
-        case .vocab:
-            pendingVocabCapture = false
+    private func beginPendingCommand(
+        match: VoiceCommandMatch,
+        fullText: String,
+        isFinal: Bool,
+        timestamp: Date
+    ) {
+        volatileTriggerTask?.cancel()
+        volatileTriggerTask = nil
+        commandCommitTask?.cancel()
+        commandCommitTask = nil
+
+        if match.command == .vocab {
             pendingForceNewHeading = false
-            if !match.textBeforePhrase.isEmpty {
-                transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
-            }
-            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
-            let hasContent = !match.textAfterPhrase.isEmpty
-                || split.sinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
-            if commitEntry {
-                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .vocab)
-                liveInProgressText = ""
-            }
-            if hasContent {
-                transcriptBuffer.markNoteCaptured(at: timestamp)
-                await captureAndDistillVocab(
-                    earlierContext: split.earlierContext,
-                    recentTranscript: split.sinceLastCapture,
-                    highlightedAfterPhrase: match.textAfterPhrase
-                )
-            } else {
-                pendingVocabCapture = true
-                showNotice("Speak the vocabulary word & definition…")
-            }
-            return true
+        }
+        pendingVocabCapture = false
 
-        case .newTopic:
-            pendingVocabCapture = false
-            if !match.textBeforePhrase.isEmpty {
-                transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
-            }
-            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
-            let hasContent = !match.textAfterPhrase.isEmpty || split.sinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines).count >= 12
-            if commitEntry {
-                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .newTopic)
-                liveInProgressText = ""
-            }
-            if hasContent {
-                transcriptBuffer.markNoteCaptured(at: timestamp)
-                await captureAndDistill(
-                    earlierContext: split.earlierContext,
-                    recentTranscript: split.sinceLastCapture,
-                    highlightedAfterPhrase: match.textAfterPhrase,
-                    forceNewHeading: true
-                )
-            } else {
-                pendingForceNewHeading = true
-                showNotice("Next note starts a new heading")
-            }
-            return true
+        let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
+        let pending = PendingVoiceCommand(
+            command: match.command,
+            earlierContext: split.earlierContext,
+            pastSinceLastCapture: split.sinceLastCapture,
+            beforeTextInTriggerUtterance: match.textBeforePhrase,
+            futureFinalizedUtterances: isFinal && !match.textAfterPhrase.isEmpty ? [match.textAfterPhrase] : [],
+            futureLiveText: isFinal ? "" : match.textAfterPhrase,
+            isSameUtterance: !isFinal,
+            triggerTimestamp: timestamp,
+            fullTriggerUtterance: fullText
+        )
+        pendingCommand = pending
+        livePendingCommandDraft = pending.combinedFutureText
+        voiceMode = .collectingCommand(
+            command: match.command,
+            startedAt: timestamp,
+            hasPastContext: pending.hasPastContext
+        )
 
+        if isFinal {
+            currentUtteranceConsumedOccurrence = 0
+            liveInProgressText = ""
+        }
+
+        let delayMs: Int
+        if !pending.combinedFutureText.isEmpty {
+            delayMs = isFinal ? 1350 : 1700
+        } else if pending.hasPastContext {
+            delayMs = isFinal ? 950 : 1300
+        } else {
+            delayMs = 4500
+        }
+        scheduleCommandCommitTimer(delayMs: delayMs)
+    }
+
+    public func cancelPendingCommand() {
+        commandCommitTask?.cancel()
+        commandCommitTask = nil
+        pendingCommand = nil
+        livePendingCommandDraft = ""
+        liveInProgressText = ""
+        currentUtteranceConsumedOccurrence = 0
+        if isCollectingVoiceCommand {
+            voiceMode = .normal
+        }
+        showNotice("Command cancelled")
+    }
+
+    private func popPendingCommand() -> PendingVoiceCommand? {
+        commandCommitTask?.cancel()
+        commandCommitTask = nil
+
+        guard let pending = pendingCommand else { return nil }
+        pendingCommand = nil
+        livePendingCommandDraft = ""
+        liveInProgressText = ""
+        currentUtteranceConsumedOccurrence = 0
+        voiceMode = .normal
+        return pending
+    }
+
+    public func commitPendingCommand() async {
+        guard let pending = popPendingCommand() else { return }
+        await executePendingCommand(pending)
+    }
+
+    private func executePendingCommand(_ pending: PendingVoiceCommand) async {
+        let pastText = pending.combinedPastText
+        let futureText = pending.combinedFutureText
+        let hasPast = pending.hasPastContext
+        let hasFuture = !futureText.isEmpty
+
+        if pending.command == .newTopic && !hasPast && !hasFuture {
+            pendingForceNewHeading = true
+            showNotice("Next note starts a new heading")
+            return
+        }
+        if pending.command == .vocab && !hasPast && !hasFuture {
+            pendingVocabCapture = true
+            showNotice("Speak the vocabulary word & definition…")
+            return
+        }
+        if !hasPast && !hasFuture && pending.earlierContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            showNotice("Nothing to capture")
+            return
+        }
+
+        let now = Date()
+        if !pending.beforeTextInTriggerUtterance.isEmpty {
+            transcriptBuffer.append(pending.beforeTextInTriggerUtterance, at: pending.triggerTimestamp)
+        }
+        if !futureText.isEmpty {
+            transcriptBuffer.append(futureText, at: now)
+        }
+
+        let logParts = [pastText, futureText].filter { !$0.isEmpty }
+        let logText = logParts.isEmpty ? pending.fullTriggerUtterance : logParts.joined(separator: " — ")
+        let kind: TranscriptCommandKind = {
+            switch pending.command {
+            case .note: return .note
+            case .draw: return .diagram
+            case .vocab: return .vocab
+            case .newTopic: return .newTopic
+            case .scrub: return .scrub
+            case .edit: return .edit
+            }
+        }()
+        appendLiveTranscriptEntry(logText, at: now, triggeredNote: true, commandKind: kind)
+
+        switch pending.command {
         case .note:
-            pendingVocabCapture = false
-            if !match.textBeforePhrase.isEmpty {
-                transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
-            }
-            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
-            transcriptBuffer.markNoteCaptured(at: timestamp)
-
-            if commitEntry {
-                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .note)
-                liveInProgressText = ""
-            }
-
             await captureAndDistill(
-                earlierContext: split.earlierContext,
-                recentTranscript: split.sinceLastCapture,
-                highlightedAfterPhrase: match.textAfterPhrase,
+                earlierContext: pending.earlierContext,
+                recentTranscript: pastText,
+                highlightedAfterPhrase: futureText,
                 forceNewHeading: pendingForceNewHeading
             )
-            return true
+        case .newTopic:
+            await captureAndDistill(
+                earlierContext: pending.earlierContext,
+                recentTranscript: pastText,
+                highlightedAfterPhrase: futureText,
+                forceNewHeading: true
+            )
+        case .draw:
+            await captureAndDistillDraw(
+                earlierContext: pending.earlierContext,
+                recentTranscript: pastText,
+                highlightedAfterPhrase: futureText
+            )
+        case .vocab:
+            await captureAndDistillVocab(
+                earlierContext: pending.earlierContext,
+                recentTranscript: pastText,
+                highlightedAfterPhrase: futureText
+            )
+        case .scrub, .edit:
+            break
+        }
+    }
+
+    private func scheduleCommandCommitTimer(delayMs: Int) {
+        commandCommitTask?.cancel()
+        commandCommitTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard let self, !Task.isCancelled, self.isCollectingVoiceCommand else { return }
+            await self.commitPendingCommand()
         }
     }
 
@@ -2303,7 +2581,7 @@ public final class ClassroomSessionController {
 
         case .appendToSection(let oneBasedIndex):
             let zeroBased = oneBasedIndex - 1
-            if (0..<notes.count).contains(zeroBased) && !notes[zeroBased].isVocabulary {
+            if (0..<notes.count).contains(zeroBased) {
                 let targetSectionID = notes[zeroBased].id
                 let newPoint = buildPoint(from: distilled)
                 pushUndoSnapshot()

@@ -99,7 +99,7 @@ public struct DiagramPlaceholder: Equatable, Hashable, Sendable, Codable {
 public struct NotePoint: Identifiable, Equatable, Hashable, Sendable, Codable {
     public let id: UUID
     public var text: String
-    /// Concise 4-10 word differentiated summary displayed with a green star ONLY while this is the latest point.
+    /// Plain-language differentiated summary (up to one sentence / one line) displayed with a green star ONLY while this is the latest point.
     public var differentiatedText: String
     /// Optional blank drawing/visualisation space reserved for students to complete themselves.
     public var diagram: DiagramPlaceholder?
@@ -809,6 +809,7 @@ public enum ListeningState: Equatable, Sendable {
 public enum VoiceInteractionMode: Equatable, Sendable {
     case normal
     case listeningForEdit(startedAt: Date, hasTrailingCandidate: Bool)
+    case collectingCommand(command: VoiceCommandType, startedAt: Date, hasPastContext: Bool)
 }
 
 public enum TranscriptCommandKind: String, Equatable, Sendable {

@@ -214,11 +214,11 @@ public actor NoteDistiller {
             You are a classroom Cornell-notes board scribe. Turn the speaker's explicit new point into clean structured fields.
 
             Critical rules:
-            1. ALWAYS capture the explicit point in "Newest speech since last note" (or right after "note that"), EVEN IF it sounds off-topic, casual, humorous, surprising, or names a person. Never refuse or filter an explicit "note that" instruction, and NEVER re-capture an older sentence from "Earlier conversation background" instead of the new remark.
-            2. Stay close to the speaker's own words. Remove only filler ("um", "like", "yeah"), banter, and the trigger phrase itself ("note that").
-            3. Prefer keeping related points together! Always compare against "Recent active headings (prior two)" and the full board list. Use ACTION: APPEND <number> whenever the new point fits either recent heading or another listed topical heading. NEVER append normal points to a [VOCAB] section. Only use ACTION: NEW when the topic clearly changes or the prompt says to start a new heading.
+            1. ALWAYS capture the explicit point in the newest speech (combining speech before and right after the command when both continue the same thought), EVEN IF it sounds off-topic, casual, humorous, surprising, or names a person. Never refuse or filter an explicit note command, and NEVER re-capture an older sentence from "Earlier conversation background" instead of the new remark.
+            2. Stay close to the speaker's own words. Remove only filler ("um", "like", "yeah"), banter, housekeeping phrases (like "under heading 2"), and the trigger phrase itself ("note that", "write that down", "pop that on the board").
+            3. STRICT HEADING RULE: Normally choose ONLY between ACTION: APPEND <immediately prior active heading> or ACTION: NEW. Do NOT jump back to an older heading unless the teacher explicitly names that older heading or gives its heading number (e.g. "under heading 1", "add to number 2"). NEVER append normal points to a [VOCAB] section unless explicitly named by number.
             4. If the prompt specifies "MANDATORY ACTION: APPEND <n>" or "MANDATORY ACTION: NEW", obey it strictly.
-            5. Only write SIMPLE when the point is longer than about 7 words or uses complex phrasing and can be genuinely shortened for slower writers. If the point is already short and simple—or SIMPLE would repeat the same words—write SIMPLE: NONE.
+            5. For SIMPLE, write a clear, complete, plain-language sentence (about 6 to 14 words, up to one line) that helps slower writers or students who need simpler wording. Do NOT write overly terse fragments; write SIMPLE: NONE only if POINT is already short and very plain or SIMPLE would repeat it.
             6. If the speaker asks students to leave blank space to draw, sketch, chart, or visualise something themselves, set DIAGRAM to SQUARE, RECTANGLE, or CIRCLE and put a concise instruction in DIAGRAM_LABEL.
             7. Only return ACTION: NONE if the newest speech contains literally zero new remark beyond repeating an already-written point word for word.
 
@@ -226,18 +226,18 @@ public actor NoteDistiller {
             ACTION: APPEND <section_number> | NEW | NONE
             HEADING: <Title Case heading if NEW, else NONE>
             POINT: <clean note point using the speaker's words, or NONE>
-            SIMPLE: <genuinely shorter 4-8 word version if needed, else NONE>
+            SIMPLE: <complete plain-language sentence up to one line (6-14 words) if helpful, else NONE>
             DIAGRAM: <SQUARE | RECTANGLE | CIRCLE | NONE>
             DIAGRAM_LABEL: <what students should draw, or NONE>
             END
 
             Examples:
             Board: [1] Solar System — Planets orbit the Sun due to gravity.
-            Newest speech: "Mars is called the red planet because of iron oxide dust on its surface."
+            Newest speech: "Mars is called the red planet because of iron oxide dust covering its rocky surface."
             ACTION: APPEND 1
             HEADING: NONE
-            POINT: Mars is called the red planet because of iron oxide dust on its surface.
-            SIMPLE: Mars is red from iron oxide dust.
+            POINT: Mars is called the red planet because of iron oxide dust covering its rocky surface.
+            SIMPLE: Mars looks red because iron oxide dust covers its surface.
             DIAGRAM: NONE
             DIAGRAM_LABEL: NONE
             END
@@ -257,7 +257,7 @@ public actor NoteDistiller {
             ACTION: NEW
             HEADING: Photosynthesis
             POINT: Plants use sunlight, water, and carbon dioxide to make glucose.
-            SIMPLE: Sunlight + water + CO2 make glucose.
+            SIMPLE: Plants use sunlight, water, and carbon dioxide to make food.
             DIAGRAM: NONE
             DIAGRAM_LABEL: NONE
             END
@@ -268,12 +268,12 @@ public actor NoteDistiller {
             You are a classroom Cornell-notes board scribe. Distill the speaker's explicit new point into a crisp, presentation-ready note.
 
             Critical rules:
-            1. ALWAYS capture the idea in "Newest speech since last note" (or right after "note that"), even if casual, off-topic, humorous, or naming someone. Never ignore an explicit "note that" and never re-capture an older point from background context instead.
-            2. Preserve the speaker's core words, names, and exact meaning, while stripping conversational fluff, attention-getters, filler, repetition, and speech stutters (for example: "most notably, you can see", "well, that comes from", "so the story goes", "you know", "basically", "along with the rest of", "house, houses"). Never paste a rambling spoken paragraph verbatim.
+            1. ALWAYS capture the idea in the newest speech (combining speech before and right after the command when both continue the same thought), even if casual, off-topic, humorous, or naming someone. Never ignore an explicit note command and never re-capture an older point from background context instead.
+            2. Preserve the speaker's core words, names, and exact meaning, while stripping conversational fluff, attention-getters, filler, repetition, housekeeping phrases (like "under heading 2"), and speech stutters (for example: "most notably, you can see", "well, that comes from", "so the story goes", "you know", "basically", "along with the rest of", "house, houses"). Never paste a rambling spoken paragraph verbatim.
             3. Aim for ONE crisp, clean sentence (at most two brief sentences only if the teacher gives two genuinely distinct facts) suitable for copying off a classroom projector.
-            4. Prefer ACTION: APPEND <number> whenever the point connects to either of the prior two topical headings (or any listed topical heading). NEVER append normal points to a [VOCAB] section. Use ACTION: NEW only when the topic genuinely shifts or the prompt forces NEW.
+            4. STRICT HEADING RULE: Normally choose ONLY between ACTION: APPEND <immediately prior active heading> or ACTION: NEW. Do NOT jump back to an older heading unless the teacher explicitly names that older heading or gives its heading number (e.g. "under heading 1", "add to number 2"). NEVER append normal points to a [VOCAB] section unless explicitly named by number.
             5. If the prompt specifies "MANDATORY ACTION: APPEND <n>" or "MANDATORY ACTION: NEW", obey it strictly.
-            6. Write SIMPLE only when POINT is longer than about 7 words and can be genuinely shortened for slower writers; otherwise write SIMPLE: NONE.
+            6. For SIMPLE, write a clear, complete, plain-language sentence (about 6 to 14 words, up to one line) that helps slower writers or students who need simpler wording. Do NOT write overly terse fragments; write SIMPLE: NONE only if POINT is already short and very plain or SIMPLE would repeat it.
             7. If the teacher asks students to leave blank space to draw, sketch, chart, or visualise something themselves, set DIAGRAM to SQUARE, RECTANGLE, or CIRCLE and put a concise instruction in DIAGRAM_LABEL.
             8. Only return ACTION: NONE if the newest speech contains literally zero new remark beyond repeating an already-written point.
 
@@ -281,7 +281,7 @@ public actor NoteDistiller {
             ACTION: APPEND <section_number> | NEW | NONE
             HEADING: <2 to 6 word Title Case heading if NEW, else NONE>
             POINT: <one crisp presentation-ready sentence keeping the speaker's core words, or NONE>
-            SIMPLE: <shorter 4-8 word version ONLY if needed, else NONE>
+            SIMPLE: <complete plain-language sentence up to one line (6-14 words) if helpful, else NONE>
             DIAGRAM: <SQUARE | RECTANGLE | CIRCLE | NONE>
             DIAGRAM_LABEL: <what students should draw, or NONE>
             END
@@ -292,7 +292,7 @@ public actor NoteDistiller {
             ACTION: NEW
             HEADING: Christmas Ornaments Origin
             POINT: Fruit hung on early Christmas trees to symbolise new life became modern ornaments and baubles.
-            SIMPLE: Fruit on early trees inspired ornaments.
+            SIMPLE: Fruit hung on early trees later became modern Christmas ornaments.
             DIAGRAM: NONE
             DIAGRAM_LABEL: NONE
             END
@@ -302,7 +302,7 @@ public actor NoteDistiller {
             ACTION: NEW
             HEADING: Replacement Tree
             POINT: Boniface tells the Norse people about how the pine tree standing tall points to heaven, inspiring the star or angel on top.
-            SIMPLE: Tall pine tree points to heaven (star/angel on top).
+            SIMPLE: The tall pine tree points toward heaven, inspiring the star or angel.
             DIAGRAM: NONE
             DIAGRAM_LABEL: NONE
             END
@@ -324,24 +324,24 @@ public actor NoteDistiller {
         switch faithfulness {
         case .closeToMyWords:
             return """
-            Capture the speaker's explicit new point for Cornell notes in their own words. Never ignore an explicit "note that" even if casual or off-topic. Prefer ACTION: APPEND <number> to a recent topical heading (never a [VOCAB] entry). Only write SIMPLE when genuinely shorter than POINT; otherwise SIMPLE: NONE.
+            Capture the speaker's explicit new point for Cornell notes in their own words (combining speech before and right after the command if they continue the same thought). Never ignore an explicit note command even if casual or off-topic. Strip housekeeping phrases like "under heading 2". Normally choose ONLY between ACTION: APPEND <immediately prior topical heading> or ACTION: NEW (never jump back to older headings unless explicitly requested by heading number or name, and never append to [VOCAB] unless numbered). Write SIMPLE as a clear, complete plain-language sentence (6-14 words, up to one line) when helpful; otherwise SIMPLE: NONE.
             Reply with ONLY these lines ending with END:
             ACTION: APPEND <number> | NEW | NONE
             HEADING: Title Case heading if NEW, else NONE
             POINT: clean note point in speaker's words, or NONE
-            SIMPLE: shorter 4-8 word version if needed, else NONE
+            SIMPLE: complete plain-language sentence up to one line if helpful, else NONE
             DIAGRAM: SQUARE | RECTANGLE | CIRCLE | NONE
             DIAGRAM_LABEL: drawing prompt, or NONE
             END
             """
         case .conciseSummary:
             return """
-            Distill the speaker's explicit new point into ONE crisp, board-ready sentence that keeps their core words and exact meaning while stripping conversational fluff, attention-getters, repetition, and stutters (e.g. "most notably you can see", "well that comes from", "you know", "house, houses"). Never paste a rambling spoken paragraph verbatim. Never ignore an explicit "note that". Prefer ACTION: APPEND <number> to a recent topical heading (never a [VOCAB] entry). Write SIMPLE only when genuinely shorter than POINT; otherwise SIMPLE: NONE.
+            Distill the speaker's explicit new point into ONE crisp, board-ready sentence that keeps their core words and exact meaning while stripping conversational fluff, attention-getters, housekeeping phrases (like "under heading 2"), repetition, and stutters (e.g. "most notably you can see", "well that comes from", "you know", "house, houses"). Never paste a rambling spoken paragraph verbatim. Never ignore an explicit note command. Normally choose ONLY between ACTION: APPEND <immediately prior topical heading> or ACTION: NEW (never jump back to older headings unless explicitly requested by heading number or name, and never append to [VOCAB] unless numbered). Write SIMPLE as a clear, complete plain-language sentence (6-14 words, up to one line) when helpful; otherwise SIMPLE: NONE.
             Reply with ONLY these lines ending with END:
             ACTION: APPEND <number> | NEW | NONE
             HEADING: 2 to 6 word Title Case heading if NEW, else NONE
             POINT: one crisp presentation-ready sentence, or NONE
-            SIMPLE: shorter 4-8 word version if needed, else NONE
+            SIMPLE: complete plain-language sentence up to one line if helpful, else NONE
             DIAGRAM: SQUARE | RECTANGLE | CIRCLE | NONE
             DIAGRAM_LABEL: drawing prompt, or NONE
             END
@@ -352,14 +352,14 @@ public actor NoteDistiller {
     public static func vocabSystemPrompt() -> String {
         """
         You extract a single vocabulary word (or short term) and its concise student-friendly definition for a classroom Cornell-notes board.
-        Strip trigger words ("vocab", "vocab word", "vocabulary word", "note that") and conversational filler.
+        Strip trigger words ("vocab", "vocab word", "vocabulary word", "key term", "glossary word", "define the word", "note that") and conversational filler.
         Put the term in Title Case (1 to 3 words). Put a crisp, clear, board-ready definition in DEFINITION.
-        Write SIMPLE only if DEFINITION is longer than about 8 words and can be genuinely shortened for slower writers; otherwise SIMPLE: NONE.
+        For SIMPLE, write a clear, complete, plain-language sentence (about 6 to 14 words, up to one line) when helpful for slower writers or simpler wording; write SIMPLE: NONE only if DEFINITION is already short and plain.
 
         Reply with ONLY these plain lines ending with END:
         WORD: <1 to 3 word Title Case vocabulary term>
         DEFINITION: <concise clear definition, one sentence>
-        SIMPLE: <shorter 4-8 word version ONLY if needed, else NONE>
+        SIMPLE: <complete plain-language sentence up to one line if helpful, else NONE>
         END
 
         Examples:
@@ -372,7 +372,7 @@ public actor NoteDistiller {
         Spoken: "Vocabulary word: photosynthesis. That's basically the process where green plants use sunlight, water, and carbon dioxide to create their own food as glucose."
         WORD: Photosynthesis
         DEFINITION: The process plants use to turn sunlight, water, and carbon dioxide into glucose.
-        SIMPLE: Plants turn sunlight into food.
+        SIMPLE: Photosynthesis is how green plants turn sunlight into food.
         END
         """
     }
@@ -386,24 +386,25 @@ public actor NoteDistiller {
         - RECTANGLE (wide box: timeline, side profile of a building, graph over time, landscape, process flow)
         - CIRCLE (cycle, Venn/pie chart, planet, globe, ring diagram)
 
-        Keep DIAGRAM_LABEL concise, clear, and student-facing (e.g. "Side profile of a Gothic cathedral", "Chart of inflation over time").
-        Write SIMPLE only if DIAGRAM_LABEL is long/detailed (more than ~7 words) and can be genuinely shortened for slower writers; otherwise write SIMPLE: NONE.
-        Prefer ACTION: APPEND <number> to put the drawing space under an active topical heading (never a [VOCAB] section) unless it clearly starts a brand-new topic.
+        Keep DIAGRAM_LABEL concise, clear, and student-facing (e.g. "Side profile of a Gothic cathedral", "Chart of inflation over time"). Strip housekeeping phrases like "under heading 2".
+        For SIMPLE, write a complete, clear plain-language one-line instruction (6-14 words) only if DIAGRAM_LABEL is long or technical and benefits from simpler wording; otherwise write SIMPLE: NONE.
+        Normally choose ONLY between ACTION: APPEND <immediately prior active heading> or ACTION: NEW (do NOT jump back to older headings unless the teacher explicitly asks by heading number or name, and never append to [VOCAB] unless numbered).
 
         Reply with ONLY these plain lines ending with END:
         ACTION: APPEND <section_number> | NEW
         HEADING: <Title Case heading if NEW, else NONE>
         DIAGRAM: <SQUARE | RECTANGLE | CIRCLE>
         DIAGRAM_LABEL: <concise instruction inside the shape>
-        SIMPLE: <shorter summary ONLY if needed, else NONE>
+        SIMPLE: <complete plain-language one-line instruction if helpful, else NONE>
         END
         """
     }
 
     public static func editSystemPrompt() -> String {
         """
-        You apply a teacher's spoken edit instruction ("let's change that") to a live classroom Cornell-notes board.
+        You apply a teacher's spoken edit instruction ("let's change that", "let's fix that", "change heading 2", etc.) to a live classroom Cornell-notes board.
         Read the numbered board sections and points ([1], [1.1], [1.2], [2], ...). Sections tagged [VOCAB] are vocabulary definitions.
+        Teachers may refer to headings by digit OR spoken number ("heading 1", "number two", "second heading", "section three").
 
         CRITICAL: The teacher may ask for ONE OR MULTIPLE actions in a single instruction (for example, moving a point, deleting another point, and changing a heading all at once).
         Output EVERY requested action in order as its own OP block separated by a line containing exactly ---
@@ -413,7 +414,7 @@ public actor NoteDistiller {
         - UPDATE_HEADING (rename a section heading)
         - UPDATE_POINT (rewrite a specific bullet point)
         - UPDATE_SECTION (change both a heading and a point)
-        - ADD_POINT (add a manual point under an existing section)
+        - ADD_POINT (add a manual point under an existing section, including older numbered headings!)
         - ADD_HEADING (add a new topical heading and optional point)
         - ADD_VOCAB (add a new vocabulary word in HEADING and definition in POINT)
         - ADD_DIAGRAM (add a drawing space placeholder: SQUARE, RECTANGLE, or CIRCLE)
@@ -424,6 +425,7 @@ public actor NoteDistiller {
         - NO_CHANGE (only if cancelled or completely unclear)
 
         Use LAST when referring to the most recent section or point.
+        For SIMPLE, write a clear, complete plain-language sentence (6-14 words, up to one line) when helpful, or NONE if already short and plain.
         Reply with ONLY plain lines (one or more OP blocks separated by ---), a single MESSAGE line, and END:
         OP: <valid OP>
         SECTION: <number | LAST | NONE>
@@ -431,7 +433,7 @@ public actor NoteDistiller {
         TARGET_SECTION: <number | NONE>
         HEADING: <new heading or vocab word | NONE>
         POINT: <new point or vocab definition | NONE>
-        SIMPLE: <shorter 4-8 word summary ONLY if needed, else NONE>
+        SIMPLE: <complete plain-language sentence up to one line if helpful, else NONE>
         DIAGRAM: <SQUARE | RECTANGLE | CIRCLE | NONE>
         DIAGRAM_LABEL: <drawing caption | NONE>
         ---
@@ -498,6 +500,20 @@ public actor NoteDistiller {
         MESSAGE: Applied 3 changes
         END
 
+        Board: [1] Medieval History — [1.1] Kings ruled the land. [2] Castles — [2.1] Castles had thick stone walls.
+        Instruction: "add under heading 1 that knights trained from age seven"
+        OP: ADD_POINT
+        SECTION: 1
+        POINT_INDEX: NONE
+        TARGET_SECTION: NONE
+        HEADING: NONE
+        POINT: Knights trained from age seven.
+        SIMPLE: NONE
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        MESSAGE: Added under heading #1
+        END
+
         Board: [1] Ancient Rome — [1.1] Roads connected the empire. [2] Empire Facts — [2.1] Aqueducts carried water.
         Instruction: "combine them under the same heading"
         OP: MERGE_SECTIONS
@@ -534,7 +550,7 @@ public actor NoteDistiller {
         TARGET_SECTION: NONE
         HEADING: NONE
         POINT: Consumers get energy by eating plants or animals.
-        SIMPLE: Consumers eat plants or animals.
+        SIMPLE: Consumers eat plants or animals for energy.
         DIAGRAM: NONE
         DIAGRAM_LABEL: NONE
         MESSAGE: Updated point
@@ -646,6 +662,11 @@ public actor NoteDistiller {
         }
 
         let effectiveMaxChars = maxTranscriptChars ?? currentTier.recommendedTranscriptChars
+        let sourceForScope = [cleanedHighlight, cleanedRecent].filter { !$0.isEmpty }.joined(separator: " ")
+        let explicitTargetSection = forceNewHeading ? nil : (
+            Self.extractExplicitHeadingNumber(in: cleanedHighlight, maxSection: existingSections.count)
+            ?? Self.extractExplicitHeadingNumber(in: cleanedRecent, maxSection: existingSections.count)
+        )
         let userPrompt = buildUserPrompt(
             earlierContext: cleanedEarlier,
             recentTranscript: cleanedRecent,
@@ -654,6 +675,7 @@ public actor NoteDistiller {
             lessonTitle: lessonTitle,
             forceAppendToLastSection: forceAppendToLastSection,
             forceNewHeading: forceNewHeading,
+            explicitTargetSection: explicitTargetSection,
             maxChars: effectiveMaxChars
         )
 
@@ -693,7 +715,9 @@ public actor NoteDistiller {
                         parsed.action,
                         existingSections: existingSections,
                         forceAppendToLastSection: forceAppendToLastSection,
-                        forceNewHeading: forceNewHeading
+                        forceNewHeading: forceNewHeading,
+                        explicitTargetSection: explicitTargetSection,
+                        sourceText: sourceForScope
                     )
                     let originalText = parsed.diagram?.label ?? (parsed.point.isEmpty ? parsed.heading : parsed.point)
                     let filteredDiff = Self.contextualDifferentiated(
@@ -719,7 +743,9 @@ public actor NoteDistiller {
                     userPrompt: userPrompt,
                     existingSections: existingSections,
                     forceAppendToLastSection: forceAppendToLastSection,
-                    forceNewHeading: forceNewHeading
+                    forceNewHeading: forceNewHeading,
+                    explicitTargetSection: explicitTargetSection,
+                    sourceText: sourceForScope
                 ) {
                     return appleResult
                 }
@@ -731,7 +757,9 @@ public actor NoteDistiller {
                     fb.action,
                     existingSections: existingSections,
                     forceAppendToLastSection: forceAppendToLastSection,
-                    forceNewHeading: forceNewHeading
+                    forceNewHeading: forceNewHeading,
+                    explicitTargetSection: explicitTargetSection,
+                    sourceText: sourceForScope
                 )
                 return DistilledNoteResult(
                     action: safeAction,
@@ -749,7 +777,9 @@ public actor NoteDistiller {
             userPrompt: userPrompt,
             existingSections: existingSections,
             forceAppendToLastSection: forceAppendToLastSection,
-            forceNewHeading: forceNewHeading
+            forceNewHeading: forceNewHeading,
+            explicitTargetSection: explicitTargetSection,
+            sourceText: sourceForScope
         ) {
             return appleResult
         }
@@ -762,7 +792,9 @@ public actor NoteDistiller {
             fb.action,
             existingSections: existingSections,
             forceAppendToLastSection: forceAppendToLastSection,
-            forceNewHeading: forceNewHeading
+            forceNewHeading: forceNewHeading,
+            explicitTargetSection: explicitTargetSection,
+            sourceText: sourceForScope
         )
         return DistilledNoteResult(
             action: safeAction,
@@ -929,6 +961,14 @@ public actor NoteDistiller {
             .filter { !$0.isEmpty }
             .joined(separator: " ")
 
+        let explicitTargetSection = Self.extractExplicitHeadingNumber(
+            in: highlightedAfterPhrase,
+            maxSection: existingSections.count
+        ) ?? Self.extractExplicitHeadingNumber(
+            in: recentTranscript,
+            maxSection: existingSections.count
+        )
+
         let userPrompt = buildUserPrompt(
             earlierContext: earlierContext.trimmingCharacters(in: .whitespacesAndNewlines),
             recentTranscript: recentTranscript.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -937,6 +977,7 @@ public actor NoteDistiller {
             lessonTitle: lessonTitle,
             forceAppendToLastSection: forceAppendToLastSection,
             forceNewHeading: false,
+            explicitTargetSection: explicitTargetSection,
             maxChars: min(4000, maxTranscriptChars ?? currentTier.recommendedTranscriptChars)
         )
 
@@ -974,7 +1015,9 @@ public actor NoteDistiller {
                     parsed.action == .noChange ? defaultAction : parsed.action,
                     existingSections: existingSections,
                     forceAppendToLastSection: forceAppendToLastSection,
-                    forceNewHeading: false
+                    forceNewHeading: false,
+                    explicitTargetSection: explicitTargetSection,
+                    sourceText: cleanedSource
                 )
                 let filteredDiff = Self.contextualDifferentiated(
                     simple: parsed.differentiated,
@@ -1012,7 +1055,9 @@ public actor NoteDistiller {
                     parsed.action == .noChange ? defaultAction : parsed.action,
                     existingSections: existingSections,
                     forceAppendToLastSection: forceAppendToLastSection,
-                    forceNewHeading: false
+                    forceNewHeading: false,
+                    explicitTargetSection: explicitTargetSection,
+                    sourceText: cleanedSource
                 )
                 let filteredDiff = Self.contextualDifferentiated(
                     simple: parsed.differentiated,
@@ -1034,7 +1079,15 @@ public actor NoteDistiller {
             shape: .rectangle,
             label: cleanedSource.isEmpty ? "Draw your diagram here" : cleanedSource
         )
-        let action: DistilledAction = lastTopical.map { .appendToSection($0) } ?? .newSection
+        let defaultAction: DistilledAction = lastTopical.map { .appendToSection($0) } ?? .newSection
+        let action = Self.applyActionConstraints(
+            defaultAction,
+            existingSections: existingSections,
+            forceAppendToLastSection: forceAppendToLastSection,
+            forceNewHeading: false,
+            explicitTargetSection: explicitTargetSection,
+            sourceText: cleanedSource
+        )
         return DistilledNoteResult(
             action: action,
             heading: "Drawing Activity",
@@ -1143,7 +1196,9 @@ public actor NoteDistiller {
         userPrompt: String,
         existingSections: [ClassroomNote],
         forceAppendToLastSection: Bool,
-        forceNewHeading: Bool
+        forceNewHeading: Bool,
+        explicitTargetSection: Int? = nil,
+        sourceText: String = ""
     ) async -> DistilledNoteResult? {
         guard appleModel.isAvailable else { return nil }
         let session = prewarmedAppleSession ?? LanguageModelSession(
@@ -1185,7 +1240,9 @@ public actor NoteDistiller {
             parsed.action,
             existingSections: existingSections,
             forceAppendToLastSection: forceAppendToLastSection,
-            forceNewHeading: forceNewHeading
+            forceNewHeading: forceNewHeading,
+            explicitTargetSection: explicitTargetSection,
+            sourceText: sourceText
         )
         let original = parsed.diagram?.label ?? (parsed.point.isEmpty ? parsed.heading : parsed.point)
         let diff = Self.contextualDifferentiated(
@@ -1227,6 +1284,7 @@ public actor NoteDistiller {
         lessonTitle: String,
         forceAppendToLastSection: Bool,
         forceNewHeading: Bool,
+        explicitTargetSection: Int? = nil,
         maxChars: Int
     ) -> String {
         var parts: [String] = []
@@ -1236,18 +1294,11 @@ public actor NoteDistiller {
         }
 
         if !existingSections.isEmpty {
-            // Explicitly highlight the prior two topical headings (skipping [VOCAB] definitions).
-            let topicalIndices = existingSections.enumerated()
-                .filter { !$0.element.isVocabulary }
-                .map { $0.offset }
-            let candidateIndices = topicalIndices.isEmpty
-                ? Array(existingSections.indices.suffix(2))
-                : Array(topicalIndices.suffix(2))
-            let priorTwoSummary = candidateIndices.map { i in
-                let tag = existingSections[i].isVocabulary ? "[VOCAB] " : ""
-                return "[\(i + 1)] \(tag)\(existingSections[i].heading)"
-            }.joined(separator: "  |  ")
-            parts.append("Recent active headings (prior two): \(priorTwoSummary)")
+            // Default capture target is ONLY the immediately prior topical heading (skipping [VOCAB] definitions).
+            if let lastTopical = Self.lastTopicalSectionIndex(in: existingSections) {
+                let sec = existingSections[lastTopical - 1]
+                parts.append("Immediately prior active heading: [\(lastTopical)] \(sec.heading)")
+            }
 
             let formatted = existingSections.enumerated().map { index, section -> String in
                 let tag = section.isVocabulary ? "[VOCAB] " : ""
@@ -1263,8 +1314,8 @@ public actor NoteDistiller {
                 return "[\(index + 1)] \(tag)\(section.heading) — \(pts.joined(separator: "; "))"
             }.joined(separator: "\n")
             let vocabNotice = existingSections.contains(where: { $0.isVocabulary })
-                ? "\n(NEVER append normal points to a [VOCAB] entry.)"
-                : ""
+                ? "\n(Older sections are read-only context unless the teacher explicitly asks by heading number or name. NEVER append normal points to a [VOCAB] entry unless numbered.)"
+                : "\n(Older sections are read-only context unless the teacher explicitly asks by heading number or name.)"
             parts.append("Current board sections:\n\(formatted)\(vocabNotice)")
         } else {
             parts.append("Current board sections: (empty)")
@@ -1272,6 +1323,8 @@ public actor NoteDistiller {
 
         if forceNewHeading {
             parts.append("MANDATORY ACTION: NEW (the teacher asked to start a new heading).")
+        } else if let explicit = explicitTargetSection, (1...existingSections.count).contains(explicit) {
+            parts.append("MANDATORY ACTION: APPEND \(explicit) (the teacher explicitly asked to add under heading #\(explicit); omit 'under heading \(explicit)' from POINT).")
         } else if forceAppendToLastSection, let lastTopical = Self.lastTopicalSectionIndex(in: existingSections) {
             parts.append("MANDATORY ACTION: APPEND \(lastTopical) (stay under current topical heading until teacher starts a new topic).")
         }
@@ -1284,14 +1337,18 @@ public actor NoteDistiller {
             parts.append("Earlier conversation background (context ONLY — do NOT re-capture):\n\"\(clippedEarlier)\"")
         }
 
-        if !recentTranscript.isEmpty {
+        if !recentTranscript.isEmpty && !highlightedAfterPhrase.isEmpty {
+            let clippedRecent = recentTranscript.count > maxChars
+                ? String(recentTranscript.suffix(maxChars))
+                : recentTranscript
+            parts.append("Speech leading up to the command:\n\"\(clippedRecent)\"")
+            parts.append("Speech spoken right after the command (combine with leading speech if it continues the same thought, or prioritise if it states the point/instruction directly):\n\"\(highlightedAfterPhrase)\"")
+        } else if !recentTranscript.isEmpty {
             let clippedRecent = recentTranscript.count > maxChars
                 ? String(recentTranscript.suffix(maxChars))
                 : recentTranscript
             parts.append("Newest speech since last note (CAPTURE THIS explicit point):\n\"\(clippedRecent)\"")
-        }
-
-        if !highlightedAfterPhrase.isEmpty {
+        } else if !highlightedAfterPhrase.isEmpty {
             parts.append("Remark spoken right after the command phrase (PRIORITISE THIS):\n\"\(highlightedAfterPhrase)\"")
         }
         return parts.joined(separator: "\n\n")
@@ -1344,10 +1401,15 @@ public actor NoteDistiller {
         _ action: DistilledAction,
         existingSections: [ClassroomNote],
         forceAppendToLastSection: Bool,
-        forceNewHeading: Bool
+        forceNewHeading: Bool,
+        explicitTargetSection: Int? = nil,
+        sourceText: String = ""
     ) -> DistilledAction {
         if forceNewHeading {
             return .newSection
+        }
+        if let explicit = explicitTargetSection, (1...existingSections.count).contains(explicit) {
+            return .appendToSection(explicit)
         }
         if forceAppendToLastSection {
             if let lastTopical = lastTopicalSectionIndex(in: existingSections) {
@@ -1358,11 +1420,23 @@ public actor NoteDistiller {
         switch action {
         case .appendToSection(let index):
             guard index >= 1, index <= existingSections.count else { return .newSection }
-            // Never append a regular point inside a standalone vocabulary entry.
+            // Never append a regular point inside a standalone vocabulary entry unless explicitly numbered above.
             if existingSections[index - 1].isVocabulary {
                 return .newSection
             }
-            return .appendToSection(index)
+            let lastTopical = lastTopicalSectionIndex(in: existingSections)
+            if index == lastTopical {
+                return .appendToSection(index)
+            }
+            // Only allow jumping backward to an older heading if the teacher explicitly mentioned its title.
+            let targetHeading = existingSections[index - 1].heading
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let lowerSource = sourceText.lowercased()
+            if !targetHeading.isEmpty && targetHeading.count >= 4 && lowerSource.contains(targetHeading) {
+                return .appendToSection(index)
+            }
+            return .newSection
         case .newSection:
             return .newSection
         case .noChange:
@@ -1372,8 +1446,8 @@ public actor NoteDistiller {
 
     // MARK: - Contextual Differentiated Filter
 
-    /// Suppresses redundant green-star differentiated notes when the original point/drawing instruction
-    /// is already short or when `simple` essentially repeats the same wording.
+    /// Allows clear, complete plain-language differentiated sentences (up to one line) while suppressing
+    /// redundant copies, overly long paraphrases, or near-identical short phrases.
     public static func contextualDifferentiated(
         simple: String,
         original: String,
@@ -1391,22 +1465,32 @@ public actor NoteDistiller {
 
         let origWords = normOriginal.split(separator: " ")
         let simpWords = normSimple.split(separator: " ")
-        let shortThreshold = isDiagram ? 6 : 7
 
-        // If original is already concise, only display a differentiated note if it is dramatically shorter.
+        // Never display a differentiated note that is longer than the original.
+        if simpWords.count > origWords.count || normSimple.count >= normOriginal.count {
+            return ""
+        }
+
+        let origSet = Set(origWords)
+        let simpSet = Set(simpWords)
+        let intersectionCount = origSet.intersection(simpSet).count
+        let unionCount = max(1, origSet.union(simpSet).count)
+        let wordOverlap = Double(intersectionCount) / Double(unionCount)
+
+        let shortThreshold = isDiagram ? 5 : 6
         if origWords.count <= shortThreshold {
-            guard simpWords.count >= 2, simpWords.count * 100 <= origWords.count * 65 else {
+            guard simpWords.count >= 3,
+                  (simpWords.count * 100 <= origWords.count * 70 || wordOverlap < 0.50) else {
                 return ""
             }
             return cleanSimple
         }
 
-        if simpWords.count >= origWords.count {
+        let charRatio = Double(normSimple.count) / Double(max(1, normOriginal.count))
+        if charRatio >= 0.92 {
             return ""
         }
-
-        let charRatio = Double(normSimple.count) / Double(max(1, normOriginal.count))
-        if charRatio >= 0.84 {
+        if charRatio >= 0.85 && wordOverlap >= 0.72 {
             return ""
         }
 
@@ -1839,10 +1923,10 @@ public actor NoteDistiller {
             .trimmingCharacters(in: CharacterSet(charactersIn: ".,;:"))
         guard !cleaned.isEmpty else { return "" }
         let words = cleaned.split(separator: " ").map(String.init)
-        if words.count <= 8 {
+        if words.count <= 12 {
             return ""
         }
-        return words.prefix(7).joined(separator: " ") + "…"
+        return words.prefix(11).joined(separator: " ") + "…"
     }
 
     private static func fallbackHeadingFrom(text: String) -> String {
@@ -2085,11 +2169,8 @@ public actor NoteDistiller {
                     break
                 }
             }
-            if targetIdx == nil, let numRange = lower.range(of: #"(?:to|under)\s+(?:heading\s+|section\s+)?(\d+)"#, options: .regularExpression) {
-                let digits = String(lower[numRange]).components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
-                if let val = Int(digits), (1...currentSections.count).contains(val) {
-                    targetIdx = val
-                }
+            if targetIdx == nil {
+                targetIdx = extractExplicitHeadingNumber(in: lower, maxSection: currentSections.count)
             }
             if let dst = targetIdx {
                 // Find a source section that differs from destination and has points.
@@ -2116,21 +2197,43 @@ public actor NoteDistiller {
         }
 
         if let diagram = detectDiagramHint(in: clause) {
+            let explicit = extractExplicitHeadingNumber(in: clause, maxSection: currentSections.count)
             return VoiceEditAction(
                 operation: .addDiagram,
-                sectionIndex: currentSections.isEmpty ? nil : -1,
+                sectionIndex: explicit ?? (currentSections.isEmpty ? nil : -1),
                 diagram: diagram
             )
         }
 
-        if let range = lower.range(of: "change the heading to ")
-            ?? lower.range(of: "rename heading to ")
-            ?? lower.range(of: "rename the heading to ")
-            ?? lower.range(of: "heading to say ")
-            ?? lower.range(of: "heading to ") {
+        // Handle "add under heading 1 that ..." / "put under number two ..."
+        if lower.contains("add ") || lower.contains("put ") {
+            if let sectionIdx = extractExplicitHeadingNumber(in: clause, maxSection: currentSections.count),
+               let thatRange = clause.range(of: " that ", options: .caseInsensitive) ?? clause.range(of: ": ") {
+                let ptText = sanitizeTakeaway(String(clause[thatRange.upperBound...]))
+                if !ptText.isEmpty {
+                    var formatted = ptText
+                    if let f = formatted.first { formatted = f.uppercased() + formatted.dropFirst() }
+                    if !formatted.hasSuffix(".") && !formatted.hasSuffix("!") && !formatted.hasSuffix("?") {
+                        formatted += "."
+                    }
+                    return VoiceEditAction(
+                        operation: .addPoint,
+                        sectionIndex: sectionIdx,
+                        pointText: formatted
+                    )
+                }
+            }
+        }
+
+        if let range = clause.range(of: "change the heading to ", options: .caseInsensitive)
+            ?? clause.range(of: "rename heading to ", options: .caseInsensitive)
+            ?? clause.range(of: "rename the heading to ", options: .caseInsensitive)
+            ?? clause.range(of: "heading to say ", options: .caseInsensitive)
+            ?? clause.range(of: "heading to ", options: .caseInsensitive) {
             let newHeading = sanitizeHeading(String(clause[range.upperBound...]))
             if !newHeading.isEmpty {
-                let sectionIdx = findMentionedSectionIndex(in: String(lower[..<range.lowerBound]), sections: currentSections) ?? -1
+                let prefix = String(clause[..<range.lowerBound]).lowercased()
+                let sectionIdx = findMentionedSectionIndex(in: prefix, sections: currentSections) ?? -1
                 return VoiceEditAction(
                     operation: .updateHeading,
                     sectionIndex: sectionIdx,
@@ -2139,15 +2242,87 @@ public actor NoteDistiller {
             }
         }
 
+        if (lower.contains("heading") || lower.contains("section")),
+           let explicitIdx = extractExplicitHeadingNumber(in: clause, maxSection: currentSections.count),
+           let toRange = clause.range(of: " to say ", options: .caseInsensitive) ?? clause.range(of: " to ", options: .caseInsensitive) {
+            let newHeading = sanitizeHeading(String(clause[toRange.upperBound...]))
+            if !newHeading.isEmpty {
+                return VoiceEditAction(
+                    operation: .updateHeading,
+                    sectionIndex: explicitIdx,
+                    heading: newHeading
+                )
+            }
+        }
+
         return nil
     }
 
-    private static func findMentionedSectionIndex(in lowerText: String, sections: [ClassroomNote]) -> Int? {
-        if let numRange = lowerText.range(of: #"(?:heading|section)\s+#?(\d+)"#, options: .regularExpression) {
-            let digits = String(lowerText[numRange]).components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
-            if let val = Int(digits), (1...sections.count).contains(val) {
-                return val
+    /// Extracts an explicit 1-based heading number (digits, spoken cardinals, or ordinals) from spoken text,
+    /// avoiding false positives like "the number one reason".
+    public static func extractExplicitHeadingNumber(in text: String, maxSection: Int) -> Int? {
+        guard maxSection >= 1 else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let cardinalTok = #"#?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"#
+        let ordinalTok = #"(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)"#
+        let patterns = [
+            #"(?:under|to|in|for|into|back\s+to)\s+(?:the\s+)?(?:heading|section|number)\s+"# + cardinalTok + #"\b"#,
+            #"\b(?:heading|section)\s+"# + cardinalTok + #"\b"#,
+            #"(?:under|to|in|for|into|back\s+to)\s+(?:the\s+)?#(\d{1,2})\b"#,
+            #"(?:under|to|in|for|into|back\s+to)\s+(?:the\s+)?"# + ordinalTok + #"\s+(?:heading|section)\b"#,
+            #"\b(?:the\s+)?"# + ordinalTok + #"\s+(?:heading|section)\b"#
+        ]
+        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                  let match = regex.firstMatch(in: trimmed, options: [], range: nsRange),
+                  match.numberOfRanges >= 2,
+                  let tokenRange = Range(match.range(at: 1), in: trimmed) else {
+                continue
             }
+            if let num = parseHeadingNumberToken(String(trimmed[tokenRange])),
+               (1...maxSection).contains(num) {
+                return num
+            }
+        }
+        return nil
+    }
+
+    private static func parseHeadingNumberToken(_ raw: String) -> Int? {
+        let token = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if let val = Int(token) {
+            return val >= 1 ? val : nil
+        }
+        switch token {
+        case "one", "first": return 1
+        case "two", "second": return 2
+        case "three", "third": return 3
+        case "four", "fourth": return 4
+        case "five", "fifth": return 5
+        case "six", "sixth": return 6
+        case "seven", "seventh": return 7
+        case "eight", "eighth": return 8
+        case "nine", "ninth": return 9
+        case "ten", "tenth": return 10
+        case "eleven": return 11
+        case "twelve": return 12
+        case "thirteen": return 13
+        case "fourteen": return 14
+        case "fifteen": return 15
+        case "sixteen": return 16
+        case "seventeen": return 17
+        case "eighteen": return 18
+        case "nineteen": return 19
+        case "twenty": return 20
+        default: return nil
+        }
+    }
+
+    private static func findMentionedSectionIndex(in lowerText: String, sections: [ClassroomNote]) -> Int? {
+        if let explicit = extractExplicitHeadingNumber(in: lowerText, maxSection: sections.count) {
+            return explicit
         }
         for (idx, sec) in sections.enumerated() {
             if !sec.heading.isEmpty && lowerText.contains(sec.heading.lowercased()) {

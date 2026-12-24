@@ -14,7 +14,7 @@ if [[ ! -d "$APP_BUNDLE" ]]; then
   "$ROOT_DIR/scripts/bundle_app.sh"
 fi
 
-PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "2.2.1")"
+PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "2.2.2")"
 TAG="${1:-v${PLIST_VERSION}}"
 STAGE_DIR="$(mktemp -d /tmp/notethat-release-stage-XXXXXX)"
 trap 'rm -rf "$STAGE_DIR"' EXIT

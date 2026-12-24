@@ -355,12 +355,127 @@ struct PipelineTests {
 
     @Test("AppUpdater semver comparison handles leading v and differing lengths")
     func updaterVersionComparison() {
+        #expect(AppUpdater.isVersion("2.2.2", newerThan: "2.2.1") == true)
         #expect(AppUpdater.isVersion("2.2.0", newerThan: "2.1.0") == true)
         #expect(AppUpdater.isVersion("2.1.0", newerThan: "2.0.0") == true)
         #expect(AppUpdater.isVersion("v2.10.0", newerThan: "2.2.0") == true)
         #expect(AppUpdater.isVersion("2.1", newerThan: "2.0.9") == true)
         #expect(AppUpdater.isVersion("2.1.0", newerThan: "2.1.0") == false)
         #expect(AppUpdater.isVersion("2.0.9", newerThan: "2.1.0") == false)
+    }
+
+    @Test("VoiceCommandDetector supports natural variations, leading edit ownership, and false-positive guards")
+    func naturalCommandVariationsAndOwnership() {
+        let detector = VoiceCommandDetector()
+
+        // Note variations
+        #expect(detector.scanLatest(in: "Let's note that gravity pulls objects down")?.command == .note)
+        #expect(detector.scanLatest(in: "Write that down please")?.command == .note)
+        #expect(detector.scanLatest(in: "Let's pop that on the board")?.command == .note)
+        #expect(detector.scanLatest(in: "Put that on the board")?.command == .note)
+        #expect(detector.scanLatest(in: "Make a note of that")?.command == .note)
+        #expect(detector.scanLatest(in: "Capture that")?.command == .note)
+
+        // New topic variations + guard on bare "moved on"
+        #expect(detector.scanLatest(in: "Let's move on")?.command == .newTopic)
+        #expect(detector.scanLatest(in: "Time to move on to the next section")?.command == .newTopic)
+        #expect(detector.scanLatest(in: "Switch topics")?.command == .newTopic)
+        #expect(detector.scanLatest(in: "The knights moved on the castle at dawn.") == nil)
+
+        // Scrub variations
+        #expect(detector.scanLatest(in: "Scratch that")?.command == .scrub)
+        #expect(detector.scanLatest(in: "Erase that")?.command == .scrub)
+        #expect(detector.scanLatest(in: "Take that off the board")?.command == .scrub)
+        #expect(detector.scanLatest(in: "Remove the last heading")?.command == .scrub)
+
+        // Edit variations + preserveMatchedPhrase + negation guards
+        #expect(detector.scanLatest(in: "Let's fix that")?.command == .edit)
+        #expect(detector.scanLatest(in: "Update the board")?.command == .edit)
+        #expect(detector.scanLatest(in: "Make a change to the board")?.command == .edit)
+        let ch2 = detector.scanLatest(in: "Change heading 2 to Feudal Society")
+        #expect(ch2?.command == .edit)
+        #expect(ch2?.preserveMatchedPhrase == true)
+        #expect(ch2?.textAfterPhrase == "Change heading 2 to Feudal Society")
+        #expect(detector.scanLatest(in: "They couldn't change that law easily.") == nil)
+        #expect(detector.scanLatest(in: "Climate change affects sea levels.") == nil)
+
+        // Draw variations + preserveMatchedPhrase + trailing note merge
+        #expect(detector.scanLatest(in: "Sketch that")?.command == .draw)
+        #expect(detector.scanLatest(in: "Leave a blank space for the timeline")?.command == .draw)
+        let rectDraw = detector.scanLatest(in: "Draw a rectangle of a castle. Write that down.")
+        #expect(rectDraw?.command == .draw)
+        #expect(rectDraw?.occurrenceIndex == 1)
+        #expect(rectDraw?.textAfterPhrase == "Draw a rectangle of a castle")
+
+        // Vocab variations + bare "vocabulary" guard
+        #expect(detector.scanLatest(in: "Key term: vassal means a lord holding land")?.command == .vocab)
+        #expect(detector.scanLatest(in: "Define the word feudalism")?.command == .vocab)
+        #expect(detector.scanLatest(in: "Glossary word: moat")?.command == .vocab)
+        #expect(detector.scanLatest(in: "We should build our vocabulary this week.") == nil)
+
+        // Leading edit owns nested command words in the same utterance
+        let nestedEdit = detector.scanLatest(in: "Let's change that: add a new heading called Homework")
+        #expect(nestedEdit?.command == .edit)
+        #expect(nestedEdit?.textAfterPhrase == "add a new heading called Homework")
+    }
+
+    @Test("Explicit numbered headings, strict heading scoping, and fuller 1-line differentiated notes")
+    func explicitHeadingsStrictScopingAndDifferentiated() {
+        // Digits, spoken cardinals, ordinals, and false-positive guard
+        #expect(NoteDistiller.extractExplicitHeadingNumber(in: "Add under heading 2 that knights wore armour", maxSection: 4) == 2)
+        #expect(NoteDistiller.extractExplicitHeadingNumber(in: "Put that back to number two", maxSection: 4) == 2)
+        #expect(NoteDistiller.extractExplicitHeadingNumber(in: "In the third section please", maxSection: 4) == 3)
+        #expect(NoteDistiller.extractExplicitHeadingNumber(in: "second heading", maxSection: 4) == 2)
+        #expect(NoteDistiller.extractExplicitHeadingNumber(in: "The number one reason Rome fell was inflation.", maxSection: 4) == nil)
+        #expect(NoteDistiller.extractExplicitHeadingNumber(in: "under heading 9", maxSection: 3) == nil)
+
+        let sections = [
+            ClassroomNote(heading: "Medieval Kings", points: [NotePoint(text: "Kings ruled the land.")]),
+            ClassroomNote(heading: "Castles", points: [NotePoint(text: "Stone walls protected towns.")]),
+            ClassroomNote(heading: "Conqueror", points: [NotePoint(text: "Takes land by force.")], isVocabulary: true)
+        ]
+
+        // Immediately prior topical heading (#2 Castles) is allowed by default
+        #expect(NoteDistiller.applyActionConstraints(.appendToSection(2), existingSections: sections, forceAppendToLastSection: false, forceNewHeading: false) == .appendToSection(2))
+        // Jumping backward to older heading #1 without naming or numbering it clamps to .newSection
+        #expect(NoteDistiller.applyActionConstraints(.appendToSection(1), existingSections: sections, forceAppendToLastSection: false, forceNewHeading: false) == .newSection)
+        // Explicit heading number overrides backward guard (even for #1 or #3)
+        #expect(NoteDistiller.applyActionConstraints(.newSection, existingSections: sections, forceAppendToLastSection: false, forceNewHeading: false, explicitTargetSection: 1) == .appendToSection(1))
+        #expect(NoteDistiller.applyActionConstraints(.newSection, existingSections: sections, forceAppendToLastSection: false, forceNewHeading: false, explicitTargetSection: 3) == .appendToSection(3))
+        // Mentioning older heading title explicitly also permits appending back
+        #expect(NoteDistiller.applyActionConstraints(.appendToSection(1), existingSections: sections, forceAppendToLastSection: false, forceNewHeading: false, sourceText: "add to Medieval Kings") == .appendToSection(1))
+
+        // Fuller 1-line plain-language differentiated note passes cleanly
+        let fullerSimple = NoteDistiller.contextualDifferentiated(
+            simple: "The tall pine tree points toward heaven, inspiring the star or angel.",
+            original: "Boniface tells the Norse people about how the pine tree standing tall points to heaven, inspiring the star or angel on top.",
+            isDiagram: false
+        )
+        #expect(fullerSimple == "The tall pine tree points toward heaven, inspiring the star or angel.")
+
+        // Longer-than-original or exact duplicates stay suppressed
+        #expect(NoteDistiller.contextualDifferentiated(
+            simple: "Kings were the main rulers who ruled over all the land.",
+            original: "Kings ruled the land.",
+            isDiagram: false
+        ) == "")
+
+        // Heuristic edit handles "add under heading 1 that ..."
+        let addEdit = NoteDistiller.heuristicEditFallback(
+            instruction: "add under heading 1 that knights trained from age seven",
+            currentSections: sections
+        )
+        #expect(addEdit.actions.first?.operation == .addPoint)
+        #expect(addEdit.actions.first?.sectionIndex == 1)
+
+        // Heuristic edit handles numbered heading renames
+        let renameEdit = NoteDistiller.heuristicEditFallback(
+            instruction: "Change heading 2 to Feudal Society",
+            currentSections: sections
+        )
+        #expect(renameEdit.actions.first?.operation == .updateHeading)
+        #expect(renameEdit.actions.first?.sectionIndex == 2)
+        #expect(renameEdit.actions.first?.heading == "Feudal Society")
     }
 
     @Test("NoteExporter produces multi-point Markdown, vocab highlights, Cornell/Standard PDFs across all fonts and Ruled Paper theme")

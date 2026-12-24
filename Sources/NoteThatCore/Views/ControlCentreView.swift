@@ -38,10 +38,201 @@ private struct PreviewLayoutMetrics {
     }
 }
 
-private enum DeckLayoutTier {
-    case spaciousSingleRow
-    case compactSingleRow
-    case twoRow
+private struct AdaptivePresenterDeckLayout: Layout {
+    var horizontalSpacing: CGFloat = 10
+    var rowSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 5 else { return .zero }
+        let sessionSize = subviews[0].sizeThatFits(.unspecified)
+        let actionsOneRow = subviews[2].sizeThatFits(.unspecified)
+        let utilSize = subviews[3].sizeThatFits(.unspecified)
+
+        let singleRowNeeded = sessionSize.width + horizontalSpacing + 1 + horizontalSpacing
+            + actionsOneRow.width + horizontalSpacing + utilSize.width
+
+        let maxWidth: CGFloat
+        if let proposed = proposal.width, proposed.isFinite {
+            maxWidth = max(120, proposed)
+        } else {
+            return CGSize(
+                width: singleRowNeeded,
+                height: max(sessionSize.height, actionsOneRow.height, utilSize.height)
+            )
+        }
+
+        if singleRowNeeded <= maxWidth + 0.5 {
+            return CGSize(
+                width: maxWidth,
+                height: max(sessionSize.height, actionsOneRow.height, utilSize.height)
+            )
+        }
+
+        let row1Fits = (sessionSize.width + horizontalSpacing + utilSize.width) <= maxWidth + 0.5
+        let row1Height = row1Fits
+            ? max(sessionSize.height, utilSize.height)
+            : (sessionSize.height + rowSpacing + utilSize.height)
+        let actionsWrapped = subviews[2].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+
+        return CGSize(
+            width: maxWidth,
+            height: row1Height + rowSpacing + 1 + rowSpacing + actionsWrapped.height
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 5 else { return }
+        let maxWidth = max(120, bounds.width)
+        let sessionSize = subviews[0].sizeThatFits(.unspecified)
+        let actionsOneRow = subviews[2].sizeThatFits(.unspecified)
+        let utilSize = subviews[3].sizeThatFits(.unspecified)
+
+        let singleRowNeeded = sessionSize.width + horizontalSpacing + 1 + horizontalSpacing
+            + actionsOneRow.width + horizontalSpacing + utilSize.width
+
+        if singleRowNeeded <= maxWidth + 0.5 {
+            let rowH = bounds.height
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + (rowH - sessionSize.height) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(sessionSize)
+            )
+            let vDivH = min(28, max(18, rowH - 8))
+            let vDivX = bounds.minX + sessionSize.width + horizontalSpacing
+            subviews[1].place(
+                at: CGPoint(x: vDivX, y: bounds.minY + (rowH - vDivH) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: 1, height: vDivH)
+            )
+            let actionsX = vDivX + 1 + horizontalSpacing
+            let actionsSlotWidth = max(actionsOneRow.width, bounds.maxX - utilSize.width - horizontalSpacing - actionsX)
+            subviews[2].place(
+                at: CGPoint(x: actionsX, y: bounds.minY + (rowH - actionsOneRow.height) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: actionsSlotWidth, height: actionsOneRow.height)
+            )
+            subviews[3].place(
+                at: CGPoint(x: bounds.maxX - utilSize.width, y: bounds.minY + (rowH - utilSize.height) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(utilSize)
+            )
+            subviews[4].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: 0, height: 0)
+            )
+            return
+        }
+
+        // Collapse vertical divider in multi-row mode.
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: 0, height: 0)
+        )
+
+        var y = bounds.minY
+        let row1Fits = (sessionSize.width + horizontalSpacing + utilSize.width) <= maxWidth + 0.5
+        if row1Fits {
+            let row1H = max(sessionSize.height, utilSize.height)
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: y + (row1H - sessionSize.height) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(sessionSize)
+            )
+            subviews[3].place(
+                at: CGPoint(x: bounds.maxX - utilSize.width, y: y + (row1H - utilSize.height) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(utilSize)
+            )
+            y += row1H + rowSpacing
+        } else {
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(sessionSize)
+            )
+            y += sessionSize.height + rowSpacing
+            subviews[3].place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(utilSize)
+            )
+            y += utilSize.height + rowSpacing
+        }
+
+        subviews[4].place(
+            at: CGPoint(x: bounds.minX, y: y),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: maxWidth, height: 1)
+        )
+        y += 1 + rowSpacing
+
+        let actionsWrapped = subviews[2].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        subviews[2].place(
+            at: CGPoint(x: bounds.minX, y: y),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: maxWidth, height: actionsWrapped.height)
+        )
+    }
+}
+
+private struct AdaptiveSplitRowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let leadNat = subviews[0].sizeThatFits(.unspecified)
+        let trailNat = subviews[1].sizeThatFits(.unspecified)
+        let oneRowWidth = leadNat.width + horizontalSpacing + trailNat.width
+
+        guard let proposed = proposal.width, proposed.isFinite else {
+            return CGSize(width: oneRowWidth, height: max(leadNat.height, trailNat.height))
+        }
+        let maxWidth = max(80, proposed)
+        if oneRowWidth <= maxWidth + 0.5 {
+            return CGSize(width: maxWidth, height: max(leadNat.height, trailNat.height))
+        }
+        let leadWrap = subviews[0].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        let trailWrap = subviews[1].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: maxWidth, height: leadWrap.height + verticalSpacing + trailWrap.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let maxWidth = max(80, bounds.width)
+        let leadNat = subviews[0].sizeThatFits(.unspecified)
+        let trailNat = subviews[1].sizeThatFits(.unspecified)
+        let oneRowWidth = leadNat.width + horizontalSpacing + trailNat.width
+
+        if oneRowWidth <= maxWidth + 0.5 {
+            let rowH = bounds.height
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + (rowH - leadNat.height) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(leadNat)
+            )
+            subviews[1].place(
+                at: CGPoint(x: bounds.maxX - trailNat.width, y: bounds.minY + (rowH - trailNat.height) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(trailNat)
+            )
+        } else {
+            let leadWrap = subviews[0].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: maxWidth, height: leadWrap.height)
+            )
+            let trailWrap = subviews[1].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + leadWrap.height + verticalSpacing),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: min(maxWidth, trailWrap.width), height: trailWrap.height)
+            )
+        }
+    }
 }
 
 private struct WrappingHStackLayout: Layout {
@@ -98,7 +289,7 @@ private struct WrappingHStackLayout: Layout {
         for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
             let needed = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
-            if !current.items.isEmpty && needed > maxWidth {
+            if !current.items.isEmpty && needed > maxWidth + 0.5 {
                 rows.append(current)
                 current = Row(items: [RowItem(index: index, size: size)], width: size.width, height: size.height)
             } else {
@@ -134,64 +325,62 @@ public struct ControlCentreView: View {
         controller.isPointerInBoardPreview
     }
 
-    private func deckTier(for availableWidth: CGFloat, hasUpdatePill: Bool) -> DeckLayoutTier {
-        if availableWidth >= (hasUpdatePill ? 1660 : 1540) {
-            return .spaciousSingleRow
-        } else if availableWidth >= (hasUpdatePill ? 1370 : 1260) {
-            return .compactSingleRow
-        }
-        return .twoRow
-    }
-
-    private func showsNoticeInline(for availableWidth: CGFloat, tier: DeckLayoutTier, hasUpdatePill: Bool) -> Bool {
-        switch tier {
-        case .twoRow:
-            return true
-        case .spaciousSingleRow:
-            return availableWidth >= (hasUpdatePill ? 1780 : 1660)
-        case .compactSingleRow:
-            return false
-        }
-    }
-
     public var body: some View {
         GeometryReader { geo in
             let windowWidth = max(480, geo.size.width)
             let windowHeight = max(360, geo.size.height)
             let transcriptWidth = min(400, max(255, floor(windowWidth * 0.29)))
             let previewWidth = max(320, windowWidth - transcriptWidth - 1)
-            let hasUpdatePill = controller.updater.availableRelease != nil
-            let tier = deckTier(for: windowWidth, hasUpdatePill: hasUpdatePill)
-            let noticeInline = showsNoticeInline(for: windowWidth, tier: tier, hasUpdatePill: hasUpdatePill)
 
             VStack(spacing: 0) {
-                topPresenterDeck(
-                    availableWidth: windowWidth,
-                    tier: tier,
-                    hasUpdatePill: hasUpdatePill,
-                    noticeInline: noticeInline
-                )
+                topPresenterDeck(availableWidth: windowWidth)
                 Divider()
-                if let notice = controller.statusNotice, !noticeInline {
-                    statusNoticeStrip(notice)
-                }
                 statusAlertIfNeeded
                 voiceEditBannerIfNeeded
+                collectingCommandBannerIfNeeded
 
                 HStack(spacing: 0) {
-                    if controller.isReviewMode {
-                        reviewPresenterConsole(width: previewWidth)
-                            .frame(width: previewWidth)
-                            .frame(maxHeight: .infinity)
-                            .clipped()
-                            .onHover { controller.isPointerInBoardPreview = $0 }
-                    } else {
-                        interactiveBoardPreviewPane(width: previewWidth, fallbackHeight: windowHeight)
-                            .frame(width: previewWidth)
-                            .frame(maxHeight: .infinity)
-                            .clipped()
-                            .onHover { controller.isPointerInBoardPreview = $0 }
+                    ZStack(alignment: .bottom) {
+                        if controller.isReviewMode {
+                            reviewPresenterConsole(width: previewWidth)
+                                .frame(width: previewWidth)
+                                .frame(maxHeight: .infinity)
+                                .clipped()
+                                .onHover { controller.isPointerInBoardPreview = $0 }
+                        } else {
+                            interactiveBoardPreviewPane(width: previewWidth, fallbackHeight: windowHeight)
+                                .frame(width: previewWidth)
+                                .frame(maxHeight: .infinity)
+                                .clipped()
+                                .onHover { controller.isPointerInBoardPreview = $0 }
+                        }
+
+                        if let notice = controller.statusNotice {
+                            HStack(spacing: 7) {
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                Text(notice)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(
+                                Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
+                            )
+                            .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, controller.isReviewMode ? 84 : 16)
+                            .allowsHitTesting(false)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
                     }
+                    .frame(width: previewWidth)
+                    .frame(maxHeight: .infinity)
 
                     Divider()
 
@@ -228,104 +417,25 @@ public struct ControlCentreView: View {
         }
     }
 
-    // MARK: - Responsive Presenter Top Deck
+    // MARK: - Runtime-Measured Responsive Presenter Top Deck
 
-    private func topPresenterDeck(
-        availableWidth: CGFloat,
-        tier: DeckLayoutTier,
-        hasUpdatePill: Bool,
-        noticeInline: Bool
-    ) -> some View {
-        Group {
-            switch tier {
-            case .spaciousSingleRow:
-                HStack(spacing: 10) {
-                    sessionCluster(controlSize: .large)
+    private func topPresenterDeck(availableWidth: CGFloat) -> some View {
+        AdaptivePresenterDeckLayout(horizontalSpacing: 10, rowSpacing: 8) {
+            sessionCluster(controlSize: .large)
 
-                    Divider()
-                        .frame(height: 30)
-                        .padding(.horizontal, 2)
+            Color(nsColor: .separatorColor).opacity(0.6)
 
-                    HStack(spacing: 7) {
-                        activeActionButtons(compact: false, useShortLabels: false)
-                    }
-
-                    if noticeInline, let notice = controller.statusNotice {
-                        Text(notice)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
-                            .layoutPriority(-1)
-                            .padding(.horizontal, 4)
-                            .transition(.opacity)
-                    }
-
-                    Spacer(minLength: 6)
-
-                    rightUtilityCluster(showDisplayLabel: true)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .frame(minHeight: 64)
-
-            case .compactSingleRow:
-                let showDisplayLabel = availableWidth >= (hasUpdatePill ? 1440 : 1340)
-                HStack(spacing: 8) {
-                    sessionCluster(controlSize: .regular)
-
-                    Divider()
-                        .frame(height: 26)
-                        .padding(.horizontal, 1)
-
-                    HStack(spacing: 5) {
-                        activeActionButtons(compact: true, useShortLabels: true)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    rightUtilityCluster(showDisplayLabel: showDisplayLabel)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .frame(minHeight: 54)
-
-            case .twoRow:
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 10) {
-                        sessionCluster(controlSize: .large)
-
-                        if let notice = controller.statusNotice {
-                            Text(notice)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                                .layoutPriority(-1)
-                                .padding(.horizontal, 4)
-                                .transition(.opacity)
-                        } else {
-                            Spacer(minLength: 6)
-                        }
-
-                        rightUtilityCluster(showDisplayLabel: true)
-                    }
-
-                    Divider().opacity(0.45)
-
-                    WrappingHStackLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                        activeActionButtons(compact: true, useShortLabels: false)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+            WrappingHStackLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                activeActionButtons(compact: true, useShortLabels: false)
             }
+
+            rightUtilityCluster(showDisplayLabel: true)
+
+            Color(nsColor: .separatorColor).opacity(0.45)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
         .frame(width: availableWidth, alignment: .leading)
-        .clipped()
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 
@@ -341,6 +451,7 @@ public struct ControlCentreView: View {
 
             statusIndicatorCluster
         }
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -349,8 +460,9 @@ public struct ControlCentreView: View {
             title: "Note",
             systemImage: "sparkles",
             keycap: "↩",
-            help: "Capture the latest point (\(controller.wakePhrase))",
+            help: "Capture the latest point (\(controller.wakePhrase), \"write that down\", \"pop that on the board\")",
             compact: compact,
+            isHighlighted: controller.activeCollectingCommand == .note,
             isDisabled: controller.isAnyProcessingActive || controller.listeningState == .loadingEngine
         ) {
             controller.triggerManualCapture()
@@ -360,7 +472,7 @@ public struct ControlCentreView: View {
             title: "Scrub",
             systemImage: "delete.left",
             keycap: "⇥",
-            help: "Remove last captured point or heading (\(controller.scrubPhrase))",
+            help: "Remove last captured point or heading (\(controller.scrubPhrase), \"scratch that\", \"erase that\")",
             compact: compact,
             isDisabled: controller.notes.isEmpty
         ) {
@@ -371,7 +483,7 @@ public struct ControlCentreView: View {
             title: controller.isListeningForEdit ? (useShortLabels ? "Edit…" : "Listening…") : "Change",
             systemImage: "wand.and.stars",
             keycap: "C",
-            help: "Single or multi-action voice edit (\(controller.editPhrase))",
+            help: "Single or multi-action voice edit (\(controller.editPhrase), \"let's fix that\", \"change heading 2\")",
             compact: compact,
             isHighlighted: controller.isListeningForEdit,
             isDisabled: controller.listeningState == .loadingEngine
@@ -383,8 +495,9 @@ public struct ControlCentreView: View {
             title: "Draw",
             systemImage: "rectangle.dashed",
             keycap: "D",
-            help: "Insert a drawing space (\(controller.drawPhrase))",
-            compact: compact
+            help: "Insert a drawing space (\(controller.drawPhrase), \"sketch that\", \"draw a rectangle\")",
+            compact: compact,
+            isHighlighted: controller.activeCollectingCommand == .draw
         ) {
             controller.showDiagramSheet = true
         }
@@ -393,9 +506,9 @@ public struct ControlCentreView: View {
             title: "Vocab",
             systemImage: "book.closed",
             keycap: "W",
-            help: "Capture or add a vocabulary word and definition (\(controller.vocabPhrase))",
+            help: "Capture or add a vocabulary word and definition (\(controller.vocabPhrase), \"vocab word\", \"key term\")",
             compact: compact,
-            isHighlighted: controller.pendingVocabCapture
+            isHighlighted: controller.pendingVocabCapture || controller.activeCollectingCommand == .vocab
         ) {
             controller.triggerManualVocabCapture()
         }
@@ -404,9 +517,9 @@ public struct ControlCentreView: View {
             title: useShortLabels ? "Topic" : "New Topic",
             systemImage: "plus.rectangle.on.folder",
             keycap: "N",
-            help: "Start a new heading (\(controller.newTopicPhrase))",
+            help: "Start a new heading (\(controller.newTopicPhrase), \"new heading\", \"let's move on\", \"next topic\")",
             compact: compact,
-            isHighlighted: controller.pendingForceNewHeading
+            isHighlighted: controller.pendingForceNewHeading || controller.activeCollectingCommand == .newTopic
         ) {
             controller.startNewTopicManual()
         }
@@ -638,27 +751,7 @@ public struct ControlCentreView: View {
             .fixedSize()
             .help("Settings (⌘,)")
         }
-    }
-
-    private func statusNoticeStrip(_ notice: String) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Text(notice)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.4))
-            Divider()
-        }
-        .transition(.opacity)
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -744,10 +837,11 @@ public struct ControlCentreView: View {
     }
 
     private var statusIndicatorCluster: some View {
-        HStack(spacing: 5) {
+        let isWaitingForVoice = controller.isListeningForEdit || controller.isCollectingVoiceCommand
+        return HStack(spacing: 5) {
             ProcessingIndicatorLight(
-                isOn: controller.isAnyProcessingActive || controller.isListeningForEdit,
-                onColor: controller.isListeningForEdit ? .orange : controller.theme.indicatorOnColor,
+                isOn: controller.isAnyProcessingActive || isWaitingForVoice,
+                onColor: isWaitingForVoice ? .orange : controller.theme.indicatorOnColor,
                 offColor: controller.listeningState == .listening ? .green.opacity(0.65) : (controller.listeningState == .paused ? .orange.opacity(0.55) : Color(nsColor: .quaternaryLabelColor)),
                 size: 10,
                 hideWhenOff: false
@@ -767,6 +861,11 @@ public struct ControlCentreView: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: true, vertical: false)
+            } else if controller.isCollectingVoiceCommand {
+                Text("Listening…")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: true, vertical: false)
             } else if controller.listeningState == .paused {
                 Text("Paused")
                     .font(.system(size: 11.5, weight: .medium))
@@ -775,7 +874,7 @@ public struct ControlCentreView: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: controller.isAnyProcessingActive)
-        .help("Orange while processing or listening for an edit; green when mic is live")
+        .help("Orange while processing or listening for more speech; green when mic is live")
     }
 
     private func presenterActionButton(
@@ -887,6 +986,63 @@ public struct ControlCentreView: View {
 
                 Button("Cancel Esc") {
                     controller.cancelVoiceEditMode()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.orange.opacity(0.13))
+            Divider()
+        }
+    }
+
+    @ViewBuilder
+    private var collectingCommandBannerIfNeeded: some View {
+        if case .collectingCommand(let activeCmd, _, let hasPast) = controller.voiceMode {
+            let cmdInfo: (label: String, icon: String) = {
+                switch activeCmd {
+                case .note: return ("Note", "sparkles")
+                case .draw: return ("Draw", "rectangle.dashed")
+                case .vocab: return ("Vocab", "book.closed")
+                case .newTopic: return ("New Topic", "plus.rectangle.on.folder")
+                case .scrub: return ("Scrub", "delete.left")
+                case .edit: return ("Edit", "wand.and.stars")
+                }
+            }()
+
+            HStack(spacing: 12) {
+                Image(systemName: cmdInfo.icon)
+                    .foregroundStyle(.orange)
+                    .font(.system(size: 15, weight: .semibold))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Listening for \(cmdInfo.label)…")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(controller.livePendingCommandDraft.isEmpty
+                         ? (hasPast
+                            ? "Keep speaking to add more, or pause briefly to capture"
+                            : "Speak your \(cmdInfo.label.lowercased()) now…")
+                         : "\"\(controller.livePendingCommandDraft)\"")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(controller.livePendingCommandDraft.isEmpty ? .secondary : .primary)
+                        .lineLimit(2)
+                }
+
+                Spacer()
+
+                Button("Save ↩") {
+                    Task { await controller.commitPendingCommand() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+
+                Button("Cancel Esc") {
+                    controller.cancelPendingCommand()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -1286,61 +1442,61 @@ public struct ControlCentreView: View {
                 Divider()
 
                 VStack(spacing: 10) {
-                    HStack(spacing: isCompactReview ? 7 : 12) {
-                        Button {
-                            controller.previousReviewTopic()
-                        } label: {
-                            HStack(spacing: isCompactReview ? 4 : 6) {
-                                Image(systemName: "arrow.left")
-                                Text(isCompactReview ? "Prev" : "Previous")
-                                    .fixedSize(horizontal: true, vertical: false)
-                                KeycapBadge(label: "←", dimmed: false)
+                    AdaptiveSplitRowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                        WrappingHStackLayout(horizontalSpacing: isCompactReview ? 6 : 10, verticalSpacing: 6) {
+                            Button {
+                                controller.previousReviewTopic()
+                            } label: {
+                                HStack(spacing: isCompactReview ? 4 : 6) {
+                                    Image(systemName: "arrow.left")
+                                    Text(isCompactReview ? "Prev" : "Previous")
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    KeycapBadge(label: "←", dimmed: false)
+                                }
+                                .padding(.horizontal, isCompactReview ? 6 : 8)
+                                .padding(.vertical, isCompactReview ? 4 : 6)
                             }
-                            .padding(.horizontal, isCompactReview ? 6 : 8)
-                            .padding(.vertical, isCompactReview ? 4 : 6)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(isCompactReview ? .regular : .large)
-                        .fixedSize()
-                        .disabled(safeIdx == 0)
+                            .buttonStyle(.bordered)
+                            .controlSize(isCompactReview ? .regular : .large)
+                            .fixedSize()
+                            .disabled(safeIdx == 0)
 
-                        Button {
-                            controller.toggleReviewReveal()
-                        } label: {
-                            HStack(spacing: isCompactReview ? 4 : 6) {
-                                Image(systemName: controller.isReviewAnswerRevealed ? "eye.slash" : "eye.fill")
-                                Text(isCompactReview
-                                     ? (controller.isReviewAnswerRevealed ? "Hide" : "Reveal")
-                                     : (controller.isReviewAnswerRevealed ? "Hide Points" : "Reveal Points"))
-                                    .fixedSize(horizontal: true, vertical: false)
-                                KeycapBadge(label: "Space", dimmed: false, inverted: !controller.isReviewAnswerRevealed)
+                            Button {
+                                controller.toggleReviewReveal()
+                            } label: {
+                                HStack(spacing: isCompactReview ? 4 : 6) {
+                                    Image(systemName: controller.isReviewAnswerRevealed ? "eye.slash" : "eye.fill")
+                                    Text(isCompactReview
+                                         ? (controller.isReviewAnswerRevealed ? "Hide" : "Reveal")
+                                         : (controller.isReviewAnswerRevealed ? "Hide Points" : "Reveal Points"))
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    KeycapBadge(label: "Space", dimmed: false, inverted: !controller.isReviewAnswerRevealed)
+                                }
+                                .padding(.horizontal, isCompactReview ? 6 : 12)
+                                .padding(.vertical, isCompactReview ? 4 : 6)
                             }
-                            .padding(.horizontal, isCompactReview ? 6 : 12)
-                            .padding(.vertical, isCompactReview ? 4 : 6)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(controller.isReviewAnswerRevealed ? .secondary : controller.theme.accentColor)
-                        .controlSize(isCompactReview ? .regular : .large)
-                        .fixedSize()
+                            .buttonStyle(.borderedProminent)
+                            .tint(controller.isReviewAnswerRevealed ? .secondary : controller.theme.accentColor)
+                            .controlSize(isCompactReview ? .regular : .large)
+                            .fixedSize()
 
-                        Button {
-                            controller.nextReviewTopic()
-                        } label: {
-                            HStack(spacing: isCompactReview ? 4 : 6) {
-                                Text("Next")
-                                    .fixedSize(horizontal: true, vertical: false)
-                                KeycapBadge(label: "→", dimmed: false)
-                                Image(systemName: "arrow.right")
+                            Button {
+                                controller.nextReviewTopic()
+                            } label: {
+                                HStack(spacing: isCompactReview ? 4 : 6) {
+                                    Text("Next")
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    KeycapBadge(label: "→", dimmed: false)
+                                    Image(systemName: "arrow.right")
+                                }
+                                .padding(.horizontal, isCompactReview ? 6 : 8)
+                                .padding(.vertical, isCompactReview ? 4 : 6)
                             }
-                            .padding(.horizontal, isCompactReview ? 6 : 8)
-                            .padding(.vertical, isCompactReview ? 4 : 6)
+                            .buttonStyle(.bordered)
+                            .controlSize(isCompactReview ? .regular : .large)
+                            .fixedSize()
+                            .disabled(safeIdx >= controller.notes.count - 1)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(isCompactReview ? .regular : .large)
-                        .fixedSize()
-                        .disabled(safeIdx >= controller.notes.count - 1)
-
-                        Spacer(minLength: 4)
 
                         Button {
                             controller.exitReviewMode()
@@ -1552,7 +1708,6 @@ public struct ControlCentreView: View {
         let m = controller.contextMetrics
         let pct = Int(round(m.utilization * 100))
         let barColor: Color = m.utilization > 0.85 ? .red : (m.utilization > 0.65 ? .orange : .blue)
-        let stackBottomRow = width < 340
         let compactTopLabel = width < 295
 
         let presetButtons = HStack(spacing: 3) {
@@ -1567,6 +1722,7 @@ public struct ControlCentreView: View {
                 .fixedSize()
             }
         }
+        .fixedSize()
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1607,34 +1763,15 @@ public struct ControlCentreView: View {
             }
             .frame(height: 6)
 
-            if stackBottomRow {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Sys \(m.systemTokens) · Board \(m.boardTokens) · Speech \(m.transcriptTokens)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
+            AdaptiveSplitRowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                Text("Sys \(m.systemTokens) · Board \(m.boardTokens) · Speech \(m.transcriptTokens)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
-                    HStack(spacing: 6) {
-                        Text("Capacity")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                        Spacer(minLength: 4)
-                        presetButtons
-                    }
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Text("Sys \(m.systemTokens) · Board \(m.boardTokens) · Speech \(m.transcriptTokens)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-
-                    Spacer(minLength: 4)
-
-                    presetButtons
-                }
+                presetButtons
             }
         }
         .padding(.horizontal, 14)
@@ -2257,12 +2394,12 @@ private struct ControlsOverviewSheet: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.secondary)
 
-                    shortcutRow(badge: "\"\(controller.wakePhrase)\"", desc: "Capture explicit point under matching heading (or new heading)")
-                    shortcutRow(badge: "\"\(controller.vocabPhrase)\"", desc: "Capture a bold vocabulary word and its definition (also matches \"vocabulary word\")")
-                    shortcutRow(badge: "\"\(controller.scrubPhrase)\"", desc: "Remove the last captured point or heading")
-                    shortcutRow(badge: "\"\(controller.editPhrase)\"", desc: "Single or multi-action edit (move, delete, rename in one command) — trailing or leading cue")
-                    shortcutRow(badge: "\"\(controller.drawPhrase)\"", desc: "Reserve a Square, Rectangle, or Circle drawing box with spoken instructions")
-                    shortcutRow(badge: "\"\(controller.newTopicPhrase)\"", desc: "Move on to a new heading (also matches \"new heading\" / \"next topic\")")
+                    shortcutRow(badge: "\"\(controller.wakePhrase)\"", desc: "Capture point (or \"let's note that\", \"write that down\", \"pop that on the board\", \"capture that\"). Say \"under heading 2\" to target an older heading.")
+                    shortcutRow(badge: "\"\(controller.vocabPhrase)\"", desc: "Bold vocabulary word + definition (or \"vocab word\", \"vocabulary word\", \"key term\", \"glossary word\", \"define the word\")")
+                    shortcutRow(badge: "\"\(controller.scrubPhrase)\"", desc: "Remove last point or heading (or \"scratch that\", \"erase that\", \"undo that\", \"take that off the board\")")
+                    shortcutRow(badge: "\"\(controller.editPhrase)\"", desc: "Single or multi-action edit (or \"let's fix that\", \"update the board\", \"change heading 2\") — considers past and follow-up speech")
+                    shortcutRow(badge: "\"\(controller.drawPhrase)\"", desc: "Reserve a Square, Rectangle, or Circle drawing box (or \"sketch that\", \"draw a rectangle\", \"leave a drawing space\")")
+                    shortcutRow(badge: "\"\(controller.newTopicPhrase)\"", desc: "Start a new heading (or \"new heading\", \"next topic\", \"next section\", \"let's move on\", \"switch topics\")")
 
                     Divider().padding(.vertical, 4)
 

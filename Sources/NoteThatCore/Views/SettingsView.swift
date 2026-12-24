@@ -44,7 +44,7 @@ public struct SettingsView: View {
                 TextField("Drawing Space Phrase", text: $controller.drawPhrase)
                 TextField("New Topic / Heading Phrase", text: $controller.newTopicPhrase)
                 TextField("Vocabulary Phrase", text: $controller.vocabPhrase)
-                Text("Also matches \"vocab word\" and \"vocabulary word\".")
+                Text("Default triggers accept natural variations (e.g. \"write that down\", \"pop that on the board\", \"scratch that\", \"let's fix that\", \"sketch that\", \"let's move on\", \"next heading\", \"vocab word\", \"key term\") and numbered headings (e.g. \"under heading 2\").")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
 
