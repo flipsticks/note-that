@@ -105,7 +105,7 @@ public actor LocalLLMWorker {
         proc.arguments = [
             "--model", modelURL.path,
             "--ctx", "\(clampedCtx)",
-            "--max-tokens", "224",
+            "--max-tokens", "384",
             "--threads", "\(threads)",
             "--system-b64", systemB64
         ]

@@ -127,26 +127,53 @@ public struct ClassroomNote: Identifiable, Equatable, Hashable, Sendable, Codabl
     public var points: [NotePoint]
     /// Concise differentiated summary shown with a green star when a newly added heading has no points yet.
     public var differentiatedHeading: String
+    /// Marks a vocabulary entry (bold highlighted term in Headings column + definition in Notes column).
+    public var isVocabulary: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case heading
+        case points
+        case differentiatedHeading
+        case isVocabulary
+    }
 
     public init(
         id: UUID = UUID(),
         heading: String,
         points: [NotePoint],
-        differentiatedHeading: String = ""
+        differentiatedHeading: String = "",
+        isVocabulary: Bool = false
     ) {
         self.id = id
         self.heading = heading
         self.points = points
         self.differentiatedHeading = differentiatedHeading
+        self.isVocabulary = isVocabulary
     }
 
     /// Backward-compatible convenience initializer creating 0 or 1 bullet point from a takeaway string.
-    public init(id: UUID = UUID(), heading: String, takeaway: String = "") {
+    public init(
+        id: UUID = UUID(),
+        heading: String,
+        takeaway: String = "",
+        isVocabulary: Bool = false
+    ) {
         self.id = id
         self.heading = heading
         let cleaned = takeaway.trimmingCharacters(in: .whitespacesAndNewlines)
         self.points = cleaned.isEmpty ? [] : [NotePoint(text: cleaned)]
         self.differentiatedHeading = ""
+        self.isVocabulary = isVocabulary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.heading = try container.decode(String.self, forKey: .heading)
+        self.points = try container.decodeIfPresent([NotePoint].self, forKey: .points) ?? []
+        self.differentiatedHeading = try container.decodeIfPresent(String.self, forKey: .differentiatedHeading) ?? ""
+        self.isVocabulary = try container.decodeIfPresent(Bool.self, forKey: .isVocabulary) ?? false
     }
 
     public var takeaway: String {
@@ -292,6 +319,34 @@ public enum BoardTheme: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    public var vocabHighlightFill: Color {
+        switch self {
+        case .whiteboard:
+            return Color(red: 0.996, green: 0.945, blue: 0.722).opacity(0.68)
+        case .ivoryPaper:
+            return Color(red: 0.96, green: 0.89, blue: 0.67).opacity(0.62)
+        case .ruledPaper:
+            return Color(red: 0.996, green: 0.945, blue: 0.68).opacity(0.72)
+        case .darkBoard:
+            return Color(red: 0.95, green: 0.76, blue: 0.28).opacity(0.20)
+        case .chalkboard:
+            return Color(red: 0.95, green: 0.81, blue: 0.42).opacity(0.22)
+        case .highContrast:
+            return Color.yellow.opacity(0.28)
+        }
+    }
+
+    public var vocabHighlightBorder: Color {
+        switch self {
+        case .darkBoard, .chalkboard:
+            return Color(red: 0.96, green: 0.80, blue: 0.35).opacity(0.65)
+        case .highContrast:
+            return Color.yellow.opacity(0.85)
+        default:
+            return Color(red: 0.82, green: 0.58, blue: 0.08).opacity(0.55)
+        }
+    }
+
     public var preferredColorScheme: ColorScheme {
         switch self {
         case .darkBoard, .chalkboard, .highContrast: return .dark
@@ -371,6 +426,14 @@ public enum BoardTheme: String, CaseIterable, Identifiable, Sendable {
         default:
             return NSColor(calibratedRed: 0.145, green: 0.388, blue: 0.875, alpha: 1.0)
         }
+    }
+
+    public var pdfVocabHighlightFill: NSColor {
+        NSColor(calibratedRed: 0.996, green: 0.945, blue: 0.70, alpha: 0.75)
+    }
+
+    public var pdfVocabHighlightBorder: NSColor {
+        NSColor(calibratedRed: 0.82, green: 0.58, blue: 0.08, alpha: 0.65)
     }
 }
 
@@ -506,8 +569,67 @@ public enum BoardFontStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    public func vocabHeadingFont(size: CGFloat) -> Font {
+        switch self {
+        case .serif:
+            return Self.safeSwiftUIFont(postScript: "Georgia-Bold", size: size, fallback: .system(size: size, weight: .bold, design: .serif))
+        case .sans:
+            return Self.safeSwiftUIFont(postScript: "AvenirNext-Bold", size: size, fallback: .system(size: size, weight: .bold, design: .default))
+        case .editorial:
+            return Self.safeSwiftUIFont(postScript: "DMSerifDisplay-Regular", size: size * 1.06, fallback: .system(size: size, weight: .bold, design: .serif))
+        case .modern:
+            return Self.safeSwiftUIFont(postScript: "Poppins-Bold", size: size, fallback: .system(size: size, weight: .bold, design: .default))
+        case .literary:
+            return Self.safeSwiftUIFont(postScript: "Spectral-Bold", size: size * 1.04, fallback: .system(size: size, weight: .bold, design: .serif))
+        case .rounded:
+            return .system(size: size, weight: .bold, design: .rounded)
+        case .handwritten:
+            return Self.safeSwiftUIFont(postScript: "Kalam-Bold", size: size * 1.08, fallback: Self.safeSwiftUIFont(postScript: "Noteworthy-Bold", size: size, fallback: .system(size: size, weight: .bold, design: .rounded)))
+        case .notebookPrint:
+            return Self.safeSwiftUIFont(postScript: "PatrickHand-Regular", size: size * 1.12, fallback: Self.safeSwiftUIFont(postScript: "Noteworthy-Bold", size: size, fallback: .system(size: size, weight: .bold, design: .rounded)))
+        case .humanist:
+            return Self.safeSwiftUIFont(postScript: "Optima-Bold", size: size, fallback: .system(size: size, weight: .bold, design: .default))
+        case .mono:
+            return .system(size: size * 0.94, weight: .bold, design: .monospaced)
+        }
+    }
+
+    public func pdfVocabHeadingFont(size: CGFloat) -> NSFont {
+        switch self {
+        case .serif:
+            return NSFont(name: "Georgia-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .sans:
+            return NSFont(name: "AvenirNext-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .editorial:
+            return NSFont(name: "DMSerifDisplay-Regular", size: size * 1.08) ?? NSFont(name: "Georgia-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .modern:
+            return NSFont(name: "Poppins-Bold", size: size) ?? NSFont(name: "AvenirNext-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .literary:
+            return NSFont(name: "Spectral-Bold", size: size * 1.05) ?? NSFont(name: "Georgia-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .rounded:
+            let base = NSFont.systemFont(ofSize: size, weight: .bold)
+            if let desc = base.fontDescriptor.withDesign(.rounded), let rounded = NSFont(descriptor: desc, size: size) {
+                return rounded
+            }
+            return base
+        case .handwritten:
+            return NSFont(name: "Kalam-Bold", size: size * 1.1) ?? NSFont(name: "Noteworthy-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .notebookPrint:
+            return NSFont(name: "PatrickHand-Regular", size: size * 1.14) ?? NSFont(name: "Noteworthy-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .humanist:
+            return NSFont(name: "Optima-Bold", size: size) ?? .boldSystemFont(ofSize: size)
+        case .mono:
+            return NSFont.monospacedSystemFont(ofSize: size * 0.94, weight: .bold)
+        }
+    }
+
     public func measuredHeadingLineHeight(size: CGFloat) -> CGFloat {
         let f = pdfHeadingFont(size: size)
+        return ceil(f.ascender - f.descender + max(0, f.leading))
+    }
+
+    public func measuredVocabHeadingLineHeight(size: CGFloat) -> CGFloat {
+        let f = pdfVocabHeadingFont(size: size)
         return ceil(f.ascender - f.descender + max(0, f.leading))
     }
 
@@ -646,10 +768,19 @@ public enum LLMQualityTier: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum NoteFaithfulness: String, CaseIterable, Identifiable, Sendable {
-    case closeToMyWords = "Close to My Words"
     case conciseSummary = "Concise Summary"
+    case closeToMyWords = "Close to My Words"
 
     public var id: String { rawValue }
+
+    public var shortDescription: String {
+        switch self {
+        case .conciseSummary:
+            return "Keeps your words and meaning while stripping filler, stutters, and fluff into one crisp board-ready sentence."
+        case .closeToMyWords:
+            return "Stays very close to your spoken wording, removing only filler phrases and the command cue."
+        }
+    }
 }
 
 // MARK: - Listening, Interaction & Transcript Models
@@ -685,6 +816,7 @@ public enum TranscriptCommandKind: String, Equatable, Sendable {
     case scrub = "SCRUB"
     case edit = "EDIT"
     case diagram = "DIAGRAM"
+    case vocab = "VOCAB"
     case newTopic = "TOPIC"
 }
 

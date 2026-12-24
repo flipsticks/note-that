@@ -25,6 +25,7 @@ public final class ClassroomSessionController {
         static let editPhrase = "notethat.editPhrase"
         static let drawPhrase = "notethat.drawPhrase"
         static let newTopicPhrase = "notethat.newTopicPhrase"
+        static let vocabPhrase = "notethat.vocabPhrase"
         static let contextWindow = "notethat.contextWindow"
         static let qualityTier = "notethat.qualityTier"
         static let faithfulness = "notethat.faithfulness"
@@ -120,6 +121,7 @@ public final class ClassroomSessionController {
     public var voiceMode: VoiceInteractionMode = .normal
     public var liveEditInstructionDraft: String = ""
     public var pendingForceNewHeading: Bool = false
+    public var pendingVocabCapture: Bool = false
     /// Full session transcript retained in RAM until the user clears it or quits.
     public var liveTranscriptEntries: [LiveTranscriptEntry] = []
     public var liveInProgressText: String = ""
@@ -136,6 +138,7 @@ public final class ClassroomSessionController {
     public var isPointerInBoardPreview: Bool = false
     public var showControlsOverview: Bool = false
     public var showDiagramSheet: Bool = false
+    public var showVocabSheet: Bool = false
 
     // MARK: - Classroom Settings (persisted)
     public var wakePhrase: String {
@@ -165,6 +168,12 @@ public final class ClassroomSessionController {
     public var newTopicPhrase: String {
         didSet {
             UserDefaults.standard.set(newTopicPhrase, forKey: PrefKey.newTopicPhrase)
+            syncCommandDetector()
+        }
+    }
+    public var vocabPhrase: String {
+        didSet {
+            UserDefaults.standard.set(vocabPhrase, forKey: PrefKey.vocabPhrase)
             syncCommandDetector()
         }
     }
@@ -253,18 +262,20 @@ public final class ClassroomSessionController {
         let savedEdit = ud.string(forKey: PrefKey.editPhrase) ?? "let's change that"
         let savedDraw = ud.string(forKey: PrefKey.drawPhrase) ?? "draw that"
         let savedTopic = ud.string(forKey: PrefKey.newTopicPhrase) ?? "new topic"
+        let savedVocab = ud.string(forKey: PrefKey.vocabPhrase) ?? "vocab"
         self.wakePhrase = savedWake
         self.scrubPhrase = savedScrub
         self.editPhrase = savedEdit
         self.drawPhrase = savedDraw
         self.newTopicPhrase = savedTopic
+        self.vocabPhrase = savedVocab
 
         let savedWindow = ud.double(forKey: PrefKey.contextWindow)
         self.contextWindowSeconds = savedWindow > 0 ? min(1800, max(30, savedWindow)) : 300
         self.qualityTier = LLMQualityTier(rawValue: ud.string(forKey: PrefKey.qualityTier) ?? "")
             ?? LLMQualityTier.recommendedForCurrentMac()
         self.faithfulness = NoteFaithfulness(rawValue: ud.string(forKey: PrefKey.faithfulness) ?? "")
-            ?? .closeToMyWords
+            ?? .conciseSummary
 
         if let savedCustomPath = ud.string(forKey: PrefKey.customModelPath),
            FileManager.default.fileExists(atPath: savedCustomPath) {
@@ -285,7 +296,8 @@ public final class ClassroomSessionController {
             scrub: savedScrub,
             edit: savedEdit,
             draw: savedDraw,
-            newTopic: savedTopic
+            newTopic: savedTopic,
+            vocab: savedVocab
         )
         transcriptBuffer.retentionSeconds = max(120, self.contextWindowSeconds + 60)
         self.lastMaxContextTokens = self.contextCapacityPreset.resolvedTokens(for: self.qualityTier)
@@ -673,7 +685,8 @@ public final class ClassroomSessionController {
             scrub: scrubPhrase,
             edit: editPhrase,
             draw: drawPhrase,
-            newTopic: newTopicPhrase
+            newTopic: newTopicPhrase,
+            vocab: vocabPhrase
         )
         scheduleContextHintsRefresh()
     }
@@ -795,6 +808,7 @@ public final class ClassroomSessionController {
         if clearRollingBuffer {
             transcriptBuffer.clear()
             pendingForceNewHeading = false
+            pendingVocabCapture = false
         }
         refreshEstimatedContextMetrics()
 
@@ -1078,200 +1092,261 @@ public final class ClassroomSessionController {
     }
 
     public func applyVoiceEdit(_ edit: VoiceEditResult) {
-        if edit.operation == .noChange {
+        guard !edit.actions.isEmpty else {
             showNotice(edit.summaryMessage)
             return
         }
 
+        // Snapshot original 1-based section and point indices to stable UUIDs so earlier
+        // deletes/moves/merges in a multi-action batch never shift later references.
+        var sectionIDByNumber: [Int: UUID] = [:]
+        var pointIDBySectionAndNumber: [UUID: [Int: UUID]] = [:]
+        for (sIdx, section) in notes.enumerated() {
+            sectionIDByNumber[sIdx + 1] = section.id
+            var ptMap: [Int: UUID] = [:]
+            for (pIdx, pt) in section.points.enumerated() {
+                ptMap[pIdx + 1] = pt.id
+            }
+            pointIDBySectionAndNumber[section.id] = ptMap
+        }
+        var nextSyntheticSectionNumber = notes.count + 1
+
         func resolveSectionIndex(_ raw: Int?) -> Int? {
             guard !notes.isEmpty else { return nil }
-            guard let raw else { return notes.count - 1 }
-            if raw < 0 { return notes.count - 1 }
+            guard let raw, raw >= 0 else { return notes.count - 1 }
+            if let uuid = sectionIDByNumber[raw] {
+                return notes.firstIndex(where: { $0.id == uuid })
+            }
             let zeroBased = raw - 1
-            return (0..<notes.count).contains(zeroBased) ? zeroBased : notes.count - 1
+            return (0..<notes.count).contains(zeroBased) ? zeroBased : nil
         }
 
         func resolvePointIndex(_ raw: Int?, in sectionIdx: Int) -> Int? {
+            guard (0..<notes.count).contains(sectionIdx) else { return nil }
             let pts = notes[sectionIdx].points
             guard !pts.isEmpty else { return nil }
-            guard let raw else { return pts.count - 1 }
-            if raw < 0 { return pts.count - 1 }
+            guard let raw, raw >= 0 else { return pts.count - 1 }
+            let secID = notes[sectionIdx].id
+            if let map = pointIDBySectionAndNumber[secID] {
+                if let ptUUID = map[raw] {
+                    return pts.firstIndex(where: { $0.id == ptUUID })
+                }
+                if raw > map.count {
+                    let zeroBased = raw - 1
+                    return (0..<pts.count).contains(zeroBased) ? zeroBased : nil
+                }
+                return nil
+            }
             let zeroBased = raw - 1
-            return (0..<pts.count).contains(zeroBased) ? zeroBased : pts.count - 1
+            return (0..<pts.count).contains(zeroBased) ? zeroBased : nil
         }
 
         pushUndoSnapshot()
+        var appliedCount = 0
 
         withAnimation(.easeInOut(duration: 0.22)) {
-            switch edit.operation {
-            case .updateHeading:
-                guard let sIdx = resolveSectionIndex(edit.sectionIndex), !edit.heading.isEmpty else {
-                    _ = undoStack.popLast()
-                    showNotice("Could not update heading")
-                    return
-                }
-                notes[sIdx].heading = edit.heading
-                newestSectionID = notes[sIdx].id
+            for action in edit.actions {
+                switch action.operation {
+                case .updateHeading:
+                    guard let sIdx = resolveSectionIndex(action.sectionIndex), !action.heading.isEmpty else {
+                        continue
+                    }
+                    notes[sIdx].heading = action.heading
+                    newestSectionID = notes[sIdx].id
+                    appliedCount += 1
 
-            case .updatePoint:
-                guard let sIdx = resolveSectionIndex(edit.sectionIndex),
-                      let pIdx = resolvePointIndex(edit.pointIndex, in: sIdx),
-                      (!edit.pointText.isEmpty || edit.diagram != nil) else {
-                    _ = undoStack.popLast()
-                    showNotice("Could not update point")
-                    return
-                }
-                if let diagram = edit.diagram {
-                    notes[sIdx].points[pIdx].diagram = diagram
-                    notes[sIdx].points[pIdx].text = ""
-                } else {
-                    notes[sIdx].points[pIdx].diagram = nil
-                    notes[sIdx].points[pIdx].text = edit.pointText
-                }
-                notes[sIdx].points[pIdx].differentiatedText = edit.differentiatedText
-                newestSectionID = notes[sIdx].id
-                newestPointID = notes[sIdx].points[pIdx].id
-
-            case .updateSection:
-                guard let sIdx = resolveSectionIndex(edit.sectionIndex) else {
-                    _ = undoStack.popLast()
-                    return
-                }
-                if !edit.heading.isEmpty {
-                    notes[sIdx].heading = edit.heading
-                }
-                if !edit.pointText.isEmpty {
-                    if let pIdx = resolvePointIndex(edit.pointIndex, in: sIdx) {
-                        notes[sIdx].points[pIdx].text = edit.pointText
-                        notes[sIdx].points[pIdx].differentiatedText = edit.differentiatedText
-                        newestPointID = notes[sIdx].points[pIdx].id
+                case .updatePoint:
+                    guard let sIdx = resolveSectionIndex(action.sectionIndex),
+                          let pIdx = resolvePointIndex(action.pointIndex, in: sIdx),
+                          (!action.pointText.isEmpty || action.diagram != nil) else {
+                        continue
+                    }
+                    if let diagram = action.diagram {
+                        notes[sIdx].points[pIdx].diagram = diagram
+                        notes[sIdx].points[pIdx].text = ""
                     } else {
-                        let newPt = NotePoint(text: edit.pointText, differentiatedText: edit.differentiatedText)
+                        notes[sIdx].points[pIdx].diagram = nil
+                        notes[sIdx].points[pIdx].text = action.pointText
+                    }
+                    notes[sIdx].points[pIdx].differentiatedText = action.differentiatedText
+                    newestSectionID = notes[sIdx].id
+                    newestPointID = notes[sIdx].points[pIdx].id
+                    appliedCount += 1
+
+                case .updateSection:
+                    guard let sIdx = resolveSectionIndex(action.sectionIndex) else {
+                        continue
+                    }
+                    var mutated = false
+                    if !action.heading.isEmpty {
+                        notes[sIdx].heading = action.heading
+                        mutated = true
+                    }
+                    if !action.pointText.isEmpty {
+                        if let pIdx = resolvePointIndex(action.pointIndex, in: sIdx) {
+                            notes[sIdx].points[pIdx].text = action.pointText
+                            notes[sIdx].points[pIdx].differentiatedText = action.differentiatedText
+                            newestPointID = notes[sIdx].points[pIdx].id
+                        } else {
+                            let newPt = NotePoint(text: action.pointText, differentiatedText: action.differentiatedText)
+                            notes[sIdx].points.append(newPt)
+                            newestPointID = newPt.id
+                        }
+                        mutated = true
+                    }
+                    if mutated {
+                        newestSectionID = notes[sIdx].id
+                        appliedCount += 1
+                    }
+
+                case .addPoint:
+                    guard !action.pointText.isEmpty else { continue }
+                    let newPt = NotePoint(text: action.pointText, differentiatedText: action.differentiatedText)
+                    if let sIdx = resolveSectionIndex(action.sectionIndex) {
                         notes[sIdx].points.append(newPt)
+                        newestSectionID = notes[sIdx].id
                         newestPointID = newPt.id
+                        lastAddedTarget = LastAddedTarget(sectionID: notes[sIdx].id, pointID: newPt.id, createdNewSection: false)
+                    } else {
+                        let heading = action.heading.isEmpty ? "New Heading" : action.heading
+                        let section = ClassroomNote(heading: heading, points: [newPt], isVocabulary: action.isVocabulary)
+                        notes.append(section)
+                        sectionIDByNumber[nextSyntheticSectionNumber] = section.id
+                        nextSyntheticSectionNumber += 1
+                        newestSectionID = section.id
+                        newestPointID = newPt.id
+                        lastAddedTarget = LastAddedTarget(sectionID: section.id, pointID: newPt.id, createdNewSection: true)
                     }
-                }
-                newestSectionID = notes[sIdx].id
+                    appliedCount += 1
 
-            case .addPoint:
-                guard !edit.pointText.isEmpty else {
-                    _ = undoStack.popLast()
-                    return
-                }
-                let newPt = NotePoint(text: edit.pointText, differentiatedText: edit.differentiatedText)
-                if let sIdx = resolveSectionIndex(edit.sectionIndex) {
-                    notes[sIdx].points.append(newPt)
-                    newestSectionID = notes[sIdx].id
-                    newestPointID = newPt.id
-                    lastAddedTarget = LastAddedTarget(sectionID: notes[sIdx].id, pointID: newPt.id, createdNewSection: false)
-                } else {
-                    let heading = edit.heading.isEmpty ? "New Heading" : edit.heading
-                    let section = ClassroomNote(heading: heading, points: [newPt])
+                case .addHeading:
+                    let heading = action.heading.isEmpty ? "New Heading" : action.heading
+                    let pts: [NotePoint] = action.pointText.isEmpty
+                        ? []
+                        : [NotePoint(text: action.pointText, differentiatedText: action.differentiatedText)]
+                    let section = ClassroomNote(
+                        heading: heading,
+                        points: pts,
+                        differentiatedHeading: pts.isEmpty ? action.differentiatedText : "",
+                        isVocabulary: action.isVocabulary
+                    )
                     notes.append(section)
+                    sectionIDByNumber[nextSyntheticSectionNumber] = section.id
+                    nextSyntheticSectionNumber += 1
                     newestSectionID = section.id
-                    newestPointID = newPt.id
-                    lastAddedTarget = LastAddedTarget(sectionID: section.id, pointID: newPt.id, createdNewSection: true)
-                }
+                    newestPointID = pts.last?.id
+                    lastAddedTarget = LastAddedTarget(sectionID: section.id, pointID: pts.last?.id, createdNewSection: true)
+                    appliedCount += 1
 
-            case .addHeading:
-                let heading = edit.heading.isEmpty ? "New Heading" : edit.heading
-                let pts: [NotePoint] = edit.pointText.isEmpty
-                    ? []
-                    : [NotePoint(text: edit.pointText, differentiatedText: edit.differentiatedText)]
-                let section = ClassroomNote(
-                    heading: heading,
-                    points: pts,
-                    differentiatedHeading: pts.isEmpty ? edit.differentiatedText : ""
-                )
-                notes.append(section)
-                newestSectionID = section.id
-                newestPointID = pts.last?.id
-                lastAddedTarget = LastAddedTarget(sectionID: section.id, pointID: pts.last?.id, createdNewSection: true)
-
-            case .addDiagram:
-                let placeholder = edit.diagram ?? DiagramPlaceholder(shape: .rectangle, label: edit.pointText.isEmpty ? "Student drawing" : edit.pointText)
-                let newPt = NotePoint(text: "", differentiatedText: edit.differentiatedText, diagram: placeholder)
-                if let sIdx = resolveSectionIndex(edit.sectionIndex) {
-                    notes[sIdx].points.append(newPt)
-                    newestSectionID = notes[sIdx].id
-                    newestPointID = newPt.id
-                    lastAddedTarget = LastAddedTarget(sectionID: notes[sIdx].id, pointID: newPt.id, createdNewSection: false)
-                } else {
-                    let heading = edit.heading.isEmpty ? "Drawing Activity" : edit.heading
-                    let section = ClassroomNote(heading: heading, points: [newPt])
+                case .addVocab:
+                    let word = action.heading.isEmpty ? "New Term" : action.heading
+                    let pts: [NotePoint] = action.pointText.isEmpty
+                        ? []
+                        : [NotePoint(text: action.pointText, differentiatedText: action.differentiatedText)]
+                    let section = ClassroomNote(
+                        heading: word,
+                        points: pts,
+                        differentiatedHeading: pts.isEmpty ? action.differentiatedText : "",
+                        isVocabulary: true
+                    )
                     notes.append(section)
+                    sectionIDByNumber[nextSyntheticSectionNumber] = section.id
+                    nextSyntheticSectionNumber += 1
                     newestSectionID = section.id
-                    newestPointID = newPt.id
-                    lastAddedTarget = LastAddedTarget(sectionID: section.id, pointID: newPt.id, createdNewSection: true)
-                }
+                    newestPointID = pts.last?.id
+                    lastAddedTarget = LastAddedTarget(sectionID: section.id, pointID: pts.last?.id, createdNewSection: true)
+                    appliedCount += 1
 
-            case .deletePoint:
-                guard let sIdx = resolveSectionIndex(edit.sectionIndex),
-                      let pIdx = resolvePointIndex(edit.pointIndex, in: sIdx) else {
-                    _ = undoStack.popLast()
-                    showNotice("No point to remove")
-                    return
-                }
-                notes[sIdx].points.remove(at: pIdx)
-                syncNewestPointersAfterMutation()
-
-            case .deleteHeading:
-                guard let sIdx = resolveSectionIndex(edit.sectionIndex) else {
-                    _ = undoStack.popLast()
-                    showNotice("No heading to remove")
-                    return
-                }
-                notes.remove(at: sIdx)
-                syncNewestPointersAfterMutation()
-
-            case .movePoint:
-                guard let srcIdx = resolveSectionIndex(edit.sectionIndex),
-                      let pIdx = resolvePointIndex(edit.pointIndex, in: srcIdx),
-                      let dstIdx = resolveSectionIndex(edit.targetSectionIndex),
-                      srcIdx != dstIdx else {
-                    _ = undoStack.popLast()
-                    showNotice("Could not move point")
-                    return
-                }
-                let pt = notes[srcIdx].points.remove(at: pIdx)
-                notes[dstIdx].points.append(pt)
-                newestSectionID = notes[dstIdx].id
-                newestPointID = pt.id
-
-            case .mergeSections:
-                guard notes.count >= 2 else {
-                    _ = undoStack.popLast()
-                    showNotice("Need two headings to combine")
-                    return
-                }
-                let srcIdx = resolveSectionIndex(edit.sectionIndex) ?? (notes.count - 1)
-                let dstIdx: Int = {
-                    if let raw = edit.targetSectionIndex, let resolved = resolveSectionIndex(raw), resolved != srcIdx {
-                        return resolved
+                case .addDiagram:
+                    let placeholder = action.diagram ?? DiagramPlaceholder(shape: .rectangle, label: action.pointText.isEmpty ? "Student drawing" : action.pointText)
+                    let newPt = NotePoint(text: "", differentiatedText: action.differentiatedText, diagram: placeholder)
+                    if let sIdx = resolveSectionIndex(action.sectionIndex) {
+                        notes[sIdx].points.append(newPt)
+                        newestSectionID = notes[sIdx].id
+                        newestPointID = newPt.id
+                        lastAddedTarget = LastAddedTarget(sectionID: notes[sIdx].id, pointID: newPt.id, createdNewSection: false)
+                    } else {
+                        let heading = action.heading.isEmpty ? "Drawing Activity" : action.heading
+                        let section = ClassroomNote(heading: heading, points: [newPt])
+                        notes.append(section)
+                        sectionIDByNumber[nextSyntheticSectionNumber] = section.id
+                        nextSyntheticSectionNumber += 1
+                        newestSectionID = section.id
+                        newestPointID = newPt.id
+                        lastAddedTarget = LastAddedTarget(sectionID: section.id, pointID: newPt.id, createdNewSection: true)
                     }
-                    return srcIdx == 0 ? 1 : (srcIdx - 1)
-                }()
-                let movedPoints = notes[srcIdx].points
-                notes[dstIdx].points.append(contentsOf: movedPoints)
-                if !edit.heading.isEmpty {
-                    notes[dstIdx].heading = edit.heading
-                }
-                let dstID = notes[dstIdx].id
-                notes.remove(at: srcIdx)
-                newestSectionID = dstID
-                newestPointID = movedPoints.last?.id ?? notes.first(where: { $0.id == dstID })?.points.last?.id
-                lastAddedTarget = nil
+                    appliedCount += 1
 
-            case .noChange:
-                break
+                case .deletePoint:
+                    guard let sIdx = resolveSectionIndex(action.sectionIndex),
+                          let pIdx = resolvePointIndex(action.pointIndex, in: sIdx) else {
+                        continue
+                    }
+                    notes[sIdx].points.remove(at: pIdx)
+                    appliedCount += 1
+
+                case .deleteHeading:
+                    guard let sIdx = resolveSectionIndex(action.sectionIndex) else {
+                        continue
+                    }
+                    notes.remove(at: sIdx)
+                    appliedCount += 1
+
+                case .movePoint:
+                    guard let srcIdx = resolveSectionIndex(action.sectionIndex),
+                          let pIdx = resolvePointIndex(action.pointIndex, in: srcIdx),
+                          let dstIdx = resolveSectionIndex(action.targetSectionIndex),
+                          srcIdx != dstIdx else {
+                        continue
+                    }
+                    let pt = notes[srcIdx].points.remove(at: pIdx)
+                    notes[dstIdx].points.append(pt)
+                    newestSectionID = notes[dstIdx].id
+                    newestPointID = pt.id
+                    appliedCount += 1
+
+                case .mergeSections:
+                    guard notes.count >= 2,
+                          let srcIdx = resolveSectionIndex(action.sectionIndex) else {
+                        continue
+                    }
+                    let dstIdx: Int = {
+                        if let raw = action.targetSectionIndex, let resolved = resolveSectionIndex(raw), resolved != srcIdx {
+                            return resolved
+                        }
+                        return srcIdx == 0 ? 1 : (srcIdx - 1)
+                    }()
+                    let movedPoints = notes[srcIdx].points
+                    notes[dstIdx].points.append(contentsOf: movedPoints)
+                    if !action.heading.isEmpty {
+                        notes[dstIdx].heading = action.heading
+                    }
+                    let dstID = notes[dstIdx].id
+                    notes.remove(at: srcIdx)
+                    newestSectionID = dstID
+                    newestPointID = movedPoints.last?.id ?? notes.first(where: { $0.id == dstID })?.points.last?.id
+                    lastAddedTarget = nil
+                    appliedCount += 1
+
+                case .noChange:
+                    break
+                }
             }
         }
 
+        if appliedCount == 0 {
+            _ = undoStack.popLast()
+            showNotice("Could not apply edit")
+            return
+        }
+
+        syncNewestPointersAfterMutation()
         clampReviewIndex()
         refreshEstimatedContextMetrics()
         scheduleContextHintsRefresh()
         scheduleAutoSaveNotes()
-        showNotice(edit.summaryMessage)
+        let fallbackNotice = appliedCount > 1 ? "Applied \(appliedCount) changes" : edit.summaryMessage
+        showNotice(edit.summaryMessage.isEmpty ? fallbackNotice : edit.summaryMessage)
     }
 
     // MARK: - Board Mutations (Manual & Hover-to-Edit)
@@ -1280,6 +1355,52 @@ public final class ClassroomSessionController {
         let note = ClassroomNote(heading: "New Heading", points: [])
         addNote(note)
         showNotice("Added heading")
+    }
+
+    public func triggerManualVocabCapture() {
+        let liveTail = liveInProgressText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds)
+        let hasSpeech = !liveTail.isEmpty || split.sinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
+        guard hasSpeech else {
+            showVocabSheet = true
+            return
+        }
+        Task {
+            if !liveTail.isEmpty {
+                transcriptBuffer.append(liveTail, at: Date())
+                appendLiveTranscriptEntry(liveTail, at: Date(), triggeredNote: true, commandKind: .vocab)
+                liveInProgressText = ""
+            }
+            let freshSplit = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds)
+            await captureAndDistillVocab(
+                earlierContext: freshSplit.earlierContext,
+                recentTranscript: freshSplit.sinceLastCapture,
+                highlightedAfterPhrase: ""
+            )
+        }
+    }
+
+    public func addManualVocabulary(word: String, definition: String) {
+        let cleanWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDef = definition.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalWord = cleanWord.isEmpty ? "Vocabulary Word" : cleanWord
+        let pts: [NotePoint] = cleanDef.isEmpty ? [] : [NotePoint(text: cleanDef)]
+        let note = ClassroomNote(heading: finalWord, points: pts, isVocabulary: true)
+        addNote(note)
+        let logText = cleanDef.isEmpty ? finalWord : "\(finalWord): \(cleanDef)"
+        appendLiveTranscriptEntry(logText, at: Date(), triggeredNote: true, commandKind: .vocab)
+        showNotice("Added vocab: \(finalWord)")
+    }
+
+    public func toggleVocabularyStyle(sectionID: UUID) {
+        guard let idx = notes.firstIndex(where: { $0.id == sectionID }) else { return }
+        pushUndoSnapshot()
+        withAnimation(.easeInOut(duration: 0.16)) {
+            notes[idx].isVocabulary.toggle()
+        }
+        scheduleContextHintsRefresh()
+        scheduleAutoSaveNotes()
+        showNotice(notes[idx].isVocabulary ? "Marked as vocabulary" : "Marked as heading")
     }
 
     public func addManualPoint(toSection sectionID: UUID, text: String = "New note point") {
@@ -1484,6 +1605,7 @@ public final class ClassroomSessionController {
             newestPointID = nil
             lastAddedTarget = nil
             pendingForceNewHeading = false
+            pendingVocabCapture = false
             isReviewMode = false
             reviewIndex = 0
             isReviewAnswerRevealed = false
@@ -1600,7 +1722,7 @@ public final class ClassroomSessionController {
         if let title = keyWindow?.title, title.localizedCaseInsensitiveContains("settings") {
             return false
         }
-        if showDiagramSheet {
+        if showDiagramSheet || showVocabSheet {
             return false
         }
         if showControlsOverview {
@@ -1622,6 +1744,11 @@ public final class ClassroomSessionController {
         if keyCode == 53 {
             if isListeningForEdit {
                 cancelVoiceEditMode()
+                return true
+            }
+            if pendingVocabCapture {
+                pendingVocabCapture = false
+                showNotice("Cancelled vocab mode")
                 return true
             }
             if isReviewMode {
@@ -1671,6 +1798,7 @@ public final class ClassroomSessionController {
         case "r": toggleSession(); return true
         case "c": toggleVoiceEditListening(); return true
         case "d": showDiagramSheet = true; return true
+        case "w": triggerManualVocabCapture(); return true
         case "n": startNewTopicManual(); return true
         case "v": toggleReviewMode(); return true
         case "z": undo(); return true
@@ -1823,6 +1951,7 @@ public final class ClassroomSessionController {
                     case .note: return 1050
                     case .draw: return 1100
                     case .newTopic: return 850
+                    case .vocab: return 1400
                     case .scrub: return 450
                     case .edit: return 350
                     }
@@ -1848,7 +1977,20 @@ public final class ClassroomSessionController {
                 commitEntry: true
             )
             if !hadNewCommand {
-                if self.currentUtteranceConsumedOccurrence == 0 {
+                let trimmedFinal = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if self.pendingVocabCapture && trimmedFinal.count >= 2 {
+                    self.pendingVocabCapture = false
+                    self.transcriptBuffer.append(update.text, at: update.timestamp)
+                    let split = self.transcriptBuffer.splitContext(windowSeconds: self.contextWindowSeconds, now: update.timestamp)
+                    self.transcriptBuffer.markNoteCaptured(at: update.timestamp)
+                    self.appendLiveTranscriptEntry(update.text, at: update.timestamp, triggeredNote: true, commandKind: .vocab)
+                    await self.captureAndDistillVocab(
+                        earlierContext: split.earlierContext,
+                        recentTranscript: update.text,
+                        highlightedAfterPhrase: update.text
+                    )
+                    self.refreshEstimatedContextMetrics()
+                } else if self.currentUtteranceConsumedOccurrence == 0 {
                     self.transcriptBuffer.append(update.text, at: update.timestamp)
                     self.appendLiveTranscriptEntry(update.text, at: update.timestamp, triggeredNote: false, commandKind: nil)
                     self.refreshEstimatedContextMetrics()
@@ -1903,6 +2045,7 @@ public final class ClassroomSessionController {
             return true
 
         case .draw:
+            pendingVocabCapture = false
             if !match.textBeforePhrase.isEmpty {
                 transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
             }
@@ -1919,7 +2062,34 @@ public final class ClassroomSessionController {
             )
             return true
 
+        case .vocab:
+            pendingVocabCapture = false
+            pendingForceNewHeading = false
+            if !match.textBeforePhrase.isEmpty {
+                transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
+            }
+            let split = transcriptBuffer.splitContext(windowSeconds: contextWindowSeconds, now: timestamp)
+            let hasContent = !match.textAfterPhrase.isEmpty
+                || split.sinceLastCapture.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
+            if commitEntry {
+                appendLiveTranscriptEntry(text, at: timestamp, triggeredNote: true, commandKind: .vocab)
+                liveInProgressText = ""
+            }
+            if hasContent {
+                transcriptBuffer.markNoteCaptured(at: timestamp)
+                await captureAndDistillVocab(
+                    earlierContext: split.earlierContext,
+                    recentTranscript: split.sinceLastCapture,
+                    highlightedAfterPhrase: match.textAfterPhrase
+                )
+            } else {
+                pendingVocabCapture = true
+                showNotice("Speak the vocabulary word & definition…")
+            }
+            return true
+
         case .newTopic:
+            pendingVocabCapture = false
             if !match.textBeforePhrase.isEmpty {
                 transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
             }
@@ -1944,6 +2114,7 @@ public final class ClassroomSessionController {
             return true
 
         case .note:
+            pendingVocabCapture = false
             if !match.textBeforePhrase.isEmpty {
                 transcriptBuffer.append(match.textBeforePhrase, at: timestamp)
             }
@@ -2033,8 +2204,10 @@ public final class ClassroomSessionController {
 
         let shouldForceNew = forceNewHeading || pendingForceNewHeading
         pendingForceNewHeading = false
+        pendingVocabCapture = false
 
-        let forceAppend = !shouldForceNew && headingGroupingMode == .stayUntilNewTopic && !notes.isEmpty
+        let hasTopical = notes.contains(where: { !$0.isVocabulary })
+        let forceAppend = !shouldForceNew && headingGroupingMode == .stayUntilNewTopic && hasTopical
         let snapshotSections = notes
         let currentTitle = lessonTitle
         let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
@@ -2070,7 +2243,8 @@ public final class ClassroomSessionController {
             }
         }
 
-        let forceAppend = headingGroupingMode == .stayUntilNewTopic && !notes.isEmpty && !pendingForceNewHeading
+        let hasTopical = notes.contains(where: { !$0.isVocabulary })
+        let forceAppend = headingGroupingMode == .stayUntilNewTopic && hasTopical && !pendingForceNewHeading
         let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
         let distilled = await noteDistiller.distillDrawSpace(
             earlierContext: earlierContext,
@@ -2083,6 +2257,39 @@ public final class ClassroomSessionController {
         )
 
         pendingForceNewHeading = false
+        pendingVocabCapture = false
+        transcriptBuffer.markNoteCaptured(at: Date())
+        applyTelemetry(distilled.telemetry)
+        applyDistilledResult(distilled)
+    }
+
+    private func captureAndDistillVocab(
+        earlierContext: String,
+        recentTranscript: String,
+        highlightedAfterPhrase: String
+    ) async {
+        guard !isProcessingNote else { return }
+        withAnimation(.easeOut(duration: 0.14)) {
+            isProcessingNote = true
+        }
+        defer {
+            withAnimation(.easeOut(duration: 0.2)) {
+                isProcessingNote = false
+            }
+        }
+
+        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+        let distilled = await noteDistiller.distillVocabulary(
+            earlierContext: earlierContext,
+            recentTranscript: recentTranscript,
+            highlightedAfterPhrase: highlightedAfterPhrase,
+            existingSections: notes,
+            lessonTitle: lessonTitle,
+            maxTranscriptChars: maxChars
+        )
+
+        pendingForceNewHeading = false
+        pendingVocabCapture = false
         transcriptBuffer.markNoteCaptured(at: Date())
         applyTelemetry(distilled.telemetry)
         applyDistilledResult(distilled)
@@ -2096,7 +2303,7 @@ public final class ClassroomSessionController {
 
         case .appendToSection(let oneBasedIndex):
             let zeroBased = oneBasedIndex - 1
-            if (0..<notes.count).contains(zeroBased) {
+            if (0..<notes.count).contains(zeroBased) && !notes[zeroBased].isVocabulary {
                 let targetSectionID = notes[zeroBased].id
                 let newPoint = buildPoint(from: distilled)
                 pushUndoSnapshot()
@@ -2123,13 +2330,17 @@ public final class ClassroomSessionController {
 
         case .newSection:
             let newPoint = buildPoint(from: distilled)
-            let heading = distilled.heading.isEmpty ? "Classroom Point" : distilled.heading
+            let heading = distilled.heading.isEmpty ? (distilled.isVocabulary ? "New Term" : "Classroom Point") : distilled.heading
             let section = ClassroomNote(
                 heading: heading,
                 points: newPoint.map { [$0] } ?? [],
-                differentiatedHeading: newPoint == nil ? distilled.differentiatedText : ""
+                differentiatedHeading: newPoint == nil ? distilled.differentiatedText : "",
+                isVocabulary: distilled.isVocabulary
             )
             addNote(section)
+            if distilled.isVocabulary {
+                showNotice("Added vocab: \(heading)")
+            }
             playChimeIfEnabled()
         }
     }

@@ -233,7 +233,7 @@ public struct ProjectorBoardView: View {
 
                 if controller.layoutStyle == .cornell {
                     HStack(alignment: .center, spacing: 0) {
-                        Text("Cues & Headings")
+                        Text("Headings")
                             .font(.system(size: 13 * min(1.2, controller.textScale), weight: .semibold))
                             .foregroundStyle(controller.theme.mutedText)
                             .frame(width: cornellCueWidth, alignment: .leading)
@@ -433,14 +433,39 @@ public struct ProjectorBoardView: View {
                         .frame(maxWidth: .infinity, minHeight: max(viewportHeight - 90, R * 16))
 
                         VStack(spacing: R) {
-                            Text(section.heading)
-                                .font(controller.boardFont.headingFont(size: 48 * min(1.25, controller.textScale)))
-                                .foregroundStyle(controller.theme.primaryText)
-                                .multilineTextAlignment(.center)
-                                .lineSpacing(6 * controller.textScale)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 1020)
-                                .padding(.top, R)
+                            VStack(spacing: 12) {
+                                if section.isVocabulary {
+                                    Text("VOCABULARY")
+                                        .font(.system(size: 12.5 * min(1.2, controller.textScale), weight: .bold))
+                                        .tracking(1.1)
+                                        .foregroundStyle(controller.theme.vocabHighlightBorder)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            Capsule().fill(controller.theme.vocabHighlightFill)
+                                        )
+                                }
+
+                                Text(section.heading)
+                                    .font(section.isVocabulary
+                                          ? controller.boardFont.vocabHeadingFont(size: 48 * min(1.25, controller.textScale))
+                                          : controller.boardFont.headingFont(size: 48 * min(1.25, controller.textScale)))
+                                    .fontWeight(section.isVocabulary ? .bold : .regular)
+                                    .foregroundStyle(controller.theme.primaryText)
+                                    .multilineTextAlignment(.center)
+                                    .lineSpacing(6 * controller.textScale)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, section.isVocabulary ? 18 : 0)
+                                    .padding(.vertical, section.isVocabulary ? 6 : 0)
+                                    .background {
+                                        if section.isVocabulary {
+                                            RoundedRectangle(cornerRadius: 10)
+                                                .fill(controller.theme.vocabHighlightFill)
+                                        }
+                                    }
+                            }
+                            .frame(maxWidth: 1020)
+                            .padding(.top, R)
 
                             if controller.isReviewAnswerRevealed {
                                 VStack(alignment: .leading, spacing: R * 0.5) {
@@ -462,10 +487,12 @@ public struct ProjectorBoardView: View {
                                         } else {
                                             let trimmed = point.text.trimmingCharacters(in: .whitespacesAndNewlines)
                                             if !trimmed.isEmpty {
-                                                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                                                    Text("•")
-                                                        .font(controller.boardFont.headingFont(size: 28 * controller.textScale))
-                                                        .foregroundStyle(controller.theme.accentColor)
+                                                HStack(alignment: .firstTextBaseline, spacing: (section.isVocabulary && section.points.count == 1) ? 0 : 14) {
+                                                    if !(section.isVocabulary && section.points.count == 1) {
+                                                        Text("•")
+                                                            .font(controller.boardFont.headingFont(size: 28 * controller.textScale))
+                                                            .foregroundStyle(controller.theme.accentColor)
+                                                    }
 
                                                     Text(trimmed)
                                                         .font(controller.boardFont.takeawayFont(size: 28 * min(1.2, controller.textScale)))
@@ -478,7 +505,7 @@ public struct ProjectorBoardView: View {
                                     }
 
                                     if section.points.isEmpty {
-                                        Text("No points captured under this heading yet.")
+                                        Text(section.isVocabulary ? "No definition captured yet." : "No points captured under this heading yet.")
                                             .font(controller.boardFont.takeawayFont(size: 22 * controller.textScale))
                                             .foregroundStyle(controller.theme.mutedText)
                                     }
@@ -490,7 +517,7 @@ public struct ProjectorBoardView: View {
                                     .stroke(controller.theme.borderRuleColor.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [6, 6]))
                                     .frame(width: 300, height: 48)
                                     .overlay {
-                                        Text("What did we note here?")
+                                        Text(section.isVocabulary ? "What does this word mean?" : "What did we note here?")
                                             .font(controller.boardFont.takeawayFont(size: 16 * min(1.15, controller.textScale)))
                                             .foregroundStyle(controller.theme.mutedText)
                                     }
@@ -586,6 +613,20 @@ private struct DifferentiatedStarLine: View {
 
 // MARK: - Standard Single-Column Section Row (Exact R multiples)
 
+private struct VocabHighlightBackground: View {
+    let theme: BoardTheme
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(theme.vocabHighlightFill)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(theme.vocabHighlightBorder)
+                    .frame(width: 3)
+            }
+    }
+}
+
 private struct StandardSectionRow: View {
     let index: Int
     let note: ClassroomNote
@@ -605,8 +646,11 @@ private struct StandardSectionRow: View {
     let showDivider: Bool
 
     var body: some View {
-        let headNatH = boardFont.measuredHeadingLineHeight(size: headingSize)
+        let headNatH = note.isVocabulary
+            ? boardFont.measuredVocabHeadingLineHeight(size: headingSize)
+            : boardFont.measuredHeadingLineHeight(size: headingSize)
         let bodyNatH = boardFont.measuredBodyLineHeight(size: bodySize)
+        let omitBullet = note.isVocabulary && note.points.count == 1 && note.points.first?.diagram == nil
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: showNumbers ? 16 : 0) {
@@ -622,13 +666,31 @@ private struct StandardSectionRow: View {
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
-                    BaselineAlignedText(
-                        text: note.heading,
-                        font: boardFont.headingFont(size: headingSize),
-                        naturalLineHeight: headNatH,
-                        rowHeight: rowHeight,
-                        color: theme.primaryText
-                    )
+                    if note.isVocabulary {
+                        let gap = max(0, rowHeight - headNatH)
+                        let topPad = max(0, gap - 2)
+                        Text(note.heading)
+                            .font(boardFont.vocabHeadingFont(size: headingSize))
+                            .fontWeight(.bold)
+                            .foregroundStyle(theme.primaryText)
+                            .lineSpacing(gap)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 10)
+                            .padding(.trailing, 8)
+                            .background {
+                                VocabHighlightBackground(theme: theme)
+                            }
+                            .padding(.top, topPad)
+                            .padding(.bottom, 2)
+                    } else {
+                        BaselineAlignedText(
+                            text: note.heading,
+                            font: boardFont.headingFont(size: headingSize),
+                            naturalLineHeight: headNatH,
+                            rowHeight: rowHeight,
+                            color: theme.primaryText
+                        )
+                    }
 
                     if showDifferentiatedNote && note.points.isEmpty && isNewestSection && !note.differentiatedHeading.isEmpty {
                         DifferentiatedStarLine(
@@ -658,10 +720,12 @@ private struct StandardSectionRow: View {
                                     if !trimmed.isEmpty {
                                         let gap = max(0, rowHeight - bodyNatH)
                                         let topPad = max(0, gap - 2)
-                                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                            Text("•")
-                                                .font(boardFont.headingFont(size: bodySize))
-                                                .foregroundStyle(point.id == newestPointID ? theme.accentColor : theme.mutedText)
+                                        HStack(alignment: .firstTextBaseline, spacing: omitBullet ? 0 : 10) {
+                                            if !omitBullet {
+                                                Text("•")
+                                                    .font(boardFont.headingFont(size: bodySize))
+                                                    .foregroundStyle(point.id == newestPointID ? theme.accentColor : theme.mutedText)
+                                            }
 
                                             Text(trimmed)
                                                 .font(boardFont.takeawayFont(size: bodySize))
@@ -728,12 +792,15 @@ private struct CornellSectionRow: View {
     let gap: CGFloat
 
     var body: some View {
-        let headNatH = boardFont.measuredHeadingLineHeight(size: headingSize)
+        let headNatH = note.isVocabulary
+            ? boardFont.measuredVocabHeadingLineHeight(size: headingSize)
+            : boardFont.measuredHeadingLineHeight(size: headingSize)
         let bodyNatH = boardFont.measuredBodyLineHeight(size: bodySize)
+        let omitBullet = note.isVocabulary && note.points.count == 1 && note.points.first?.diagram == nil
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
-                // Left Cue / Heading column
+                // Left Headings Column
                 VStack(alignment: .leading, spacing: 0) {
                     let hGap = max(0, rowHeight - headNatH)
                     let hTopPad = max(0, hGap - 2)
@@ -743,11 +810,25 @@ private struct CornellSectionRow: View {
                                 .font(boardFont.indexFont(size: headingSize * 0.8))
                                 .foregroundStyle(isNewestSection ? theme.accentColor : theme.mutedText)
                         }
-                        Text(note.heading)
-                            .font(boardFont.headingFont(size: headingSize))
-                            .foregroundStyle(isNewestSection ? theme.primaryText : theme.primaryText.opacity(0.92))
-                            .lineSpacing(hGap)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if note.isVocabulary {
+                            Text(note.heading)
+                                .font(boardFont.vocabHeadingFont(size: headingSize))
+                                .fontWeight(.bold)
+                                .foregroundStyle(theme.primaryText)
+                                .lineSpacing(hGap)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.leading, 10)
+                                .padding(.trailing, 8)
+                                .background {
+                                    VocabHighlightBackground(theme: theme)
+                                }
+                        } else {
+                            Text(note.heading)
+                                .font(boardFont.headingFont(size: headingSize))
+                                .foregroundStyle(isNewestSection ? theme.primaryText : theme.primaryText.opacity(0.92))
+                                .lineSpacing(hGap)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .padding(.top, hTopPad)
                     .padding(.bottom, 2)
@@ -787,10 +868,12 @@ private struct CornellSectionRow: View {
                                     if !trimmed.isEmpty {
                                         let bGap = max(0, rowHeight - bodyNatH)
                                         let bTopPad = max(0, bGap - 2)
-                                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                            Text("•")
-                                                .font(boardFont.headingFont(size: bodySize))
-                                                .foregroundStyle(point.id == newestPointID ? theme.accentColor : theme.mutedText)
+                                        HStack(alignment: .firstTextBaseline, spacing: omitBullet ? 0 : 10) {
+                                            if !omitBullet {
+                                                Text("•")
+                                                    .font(boardFont.headingFont(size: bodySize))
+                                                    .foregroundStyle(point.id == newestPointID ? theme.accentColor : theme.mutedText)
+                                            }
 
                                             Text(trimmed)
                                                 .font(boardFont.takeawayFont(size: bodySize))

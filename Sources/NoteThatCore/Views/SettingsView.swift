@@ -43,6 +43,10 @@ public struct SettingsView: View {
                 TextField("Change / Edit Phrase", text: $controller.editPhrase)
                 TextField("Drawing Space Phrase", text: $controller.drawPhrase)
                 TextField("New Topic / Heading Phrase", text: $controller.newTopicPhrase)
+                TextField("Vocabulary Phrase", text: $controller.vocabPhrase)
+                Text("Also matches \"vocab word\" and \"vocabulary word\".")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
 
                 Picker("Heading Mode", selection: $controller.headingGroupingMode) {
                     ForEach(HeadingGroupingMode.allCases) { mode in
@@ -99,6 +103,10 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+
+                Text(controller.faithfulness.shortDescription)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
 
                 Picker("Model Quality", selection: Binding(
                     get: { controller.qualityTier },
@@ -183,7 +191,7 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 550, height: 760)
+        .frame(width: 550, height: 790)
     }
 
     @ViewBuilder

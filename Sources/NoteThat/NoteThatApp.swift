@@ -135,6 +135,10 @@ struct NoteThatApp: App {
                     controller.showDiagramSheet = true
                 }
 
+                Button("Add Vocabulary Word…") {
+                    controller.showVocabSheet = true
+                }
+
                 Button(controller.isReviewMode ? "Exit Review Mode" : "Start Lesson Review Mode") {
                     controller.toggleReviewMode()
                 }

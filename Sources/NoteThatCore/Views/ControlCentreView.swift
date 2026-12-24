@@ -88,6 +88,9 @@ public struct ControlCentreView: View {
         .sheet(isPresented: $controller.showDiagramSheet) {
             DiagramComposerSheet(controller: controller)
         }
+        .sheet(isPresented: $controller.showVocabSheet) {
+            VocabComposerSheet(controller: controller)
+        }
     }
 
     // MARK: - Streamlined Presenter Top Deck
@@ -137,7 +140,7 @@ public struct ControlCentreView: View {
                     title: controller.isListeningForEdit ? "Listening…" : "Change",
                     systemImage: "wand.and.stars",
                     keycap: "C",
-                    help: "Trailing or leading voice edit (\(controller.editPhrase))",
+                    help: "Single or multi-action voice edit (\(controller.editPhrase))",
                     isHighlighted: controller.isListeningForEdit,
                     isDisabled: controller.listeningState == .loadingEngine
                 ) {
@@ -151,6 +154,16 @@ public struct ControlCentreView: View {
                     help: "Insert a drawing space (\(controller.drawPhrase))"
                 ) {
                     controller.showDiagramSheet = true
+                }
+
+                presenterActionButton(
+                    title: "Vocab",
+                    systemImage: "book.closed",
+                    keycap: "W",
+                    help: "Capture or add a vocabulary word and definition (\(controller.vocabPhrase))",
+                    isHighlighted: controller.pendingVocabCapture
+                ) {
+                    controller.triggerManualVocabCapture()
                 }
 
                 presenterActionButton(
@@ -190,6 +203,9 @@ public struct ControlCentreView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 155, alignment: .leading)
+                    .layoutPriority(-1)
                     .padding(.horizontal, 4)
                     .transition(.opacity)
             }
@@ -270,6 +286,20 @@ public struct ControlCentreView: View {
                                     Label(mode.rawValue, systemImage: "checkmark")
                                 } else {
                                     Text(mode.rawValue)
+                                }
+                            }
+                        }
+                    }
+
+                    Menu("Wording Style (\(controller.faithfulness.rawValue))") {
+                        ForEach(NoteFaithfulness.allCases) { style in
+                            Button {
+                                controller.setFaithfulness(style)
+                            } label: {
+                                if controller.faithfulness == style {
+                                    Label(style.rawValue, systemImage: "checkmark")
+                                } else {
+                                    Text(style.rawValue)
                                 }
                             }
                         }
@@ -572,7 +602,7 @@ public struct ControlCentreView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(controller.liveEditInstructionDraft.isEmpty
-                         ? "e.g. \"change the heading to Vocabulary\", \"combine them under the same heading\", or \"remove the last point\""
+                         ? "e.g. \"move point 1.2 to heading 2 and remove note 2.1\", \"combine them under the same heading\", or \"remove the last point\""
                          : "\"\(controller.liveEditInstructionDraft)\"")
                         .font(.system(size: 12.5))
                         .foregroundStyle(controller.liveEditInstructionDraft.isEmpty ? .secondary : .primary)
@@ -619,6 +649,15 @@ public struct ControlCentreView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(controller.isPointerInBoardPreview ? .primary : .secondary)
 
+                if controller.pendingVocabCapture {
+                    Text("Next remark → Vocab")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.72, green: 0.48, blue: 0.04))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.yellow.opacity(0.24)))
+                }
+
                 if controller.pendingForceNewHeading {
                     Text("Next note → new heading")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -634,6 +673,14 @@ public struct ControlCentreView: View {
                     controller.addManualBlankNote()
                 } label: {
                     Label("Heading", systemImage: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+
+                Button {
+                    controller.showVocabSheet = true
+                } label: {
+                    Label("Vocab", systemImage: "book.closed")
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.borderless)
@@ -677,7 +724,7 @@ public struct ControlCentreView: View {
 
                 if controller.layoutStyle == .cornell {
                     HStack(spacing: 0) {
-                        Text("Cues & Headings")
+                        Text("Headings")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(controller.theme.mutedText)
                             .frame(width: previewCueWidth, alignment: .leading)
@@ -720,7 +767,7 @@ public struct ControlCentreView: View {
                                     Text("Ready to capture lesson notes")
                                         .font(controller.boardFont.headingFont(size: 20))
                                         .foregroundStyle(controller.theme.primaryText.opacity(0.65))
-                                    Text("Click Start (R) and say \"\(controller.wakePhrase)\" after a point, \"\(controller.drawPhrase)\" for a drawing box, \"\(controller.newTopicPhrase)\" for a new heading, \"\(controller.scrubPhrase)\" to remove the last item, or \"\(controller.editPhrase)\" to adjust anything.")
+                                    Text("Click Start (R) and say \"\(controller.wakePhrase)\" after a point, \"\(controller.vocabPhrase)\" for a bold vocabulary word and definition, \"\(controller.drawPhrase)\" for a drawing box, \"\(controller.newTopicPhrase)\" for a new heading, \"\(controller.scrubPhrase)\" to remove the last item, or \"\(controller.editPhrase)\" for single or multi-action edits.")
                                         .font(.system(size: 13))
                                         .foregroundStyle(controller.theme.mutedText)
                                         .lineSpacing(4)
@@ -867,11 +914,33 @@ public struct ControlCentreView: View {
 
                     ScrollView {
                         VStack(spacing: 26) {
-                            Text(section.heading)
-                                .font(controller.boardFont.headingFont(size: 32))
-                                .foregroundStyle(controller.theme.primaryText)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(spacing: 8) {
+                                if section.isVocabulary {
+                                    Text("VOCABULARY")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .tracking(0.9)
+                                        .foregroundStyle(controller.theme.vocabHighlightBorder)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(controller.theme.vocabHighlightFill))
+                                }
+                                Text(section.heading)
+                                    .font(section.isVocabulary
+                                          ? controller.boardFont.vocabHeadingFont(size: 32)
+                                          : controller.boardFont.headingFont(size: 32))
+                                    .fontWeight(section.isVocabulary ? .bold : .regular)
+                                    .foregroundStyle(controller.theme.primaryText)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, section.isVocabulary ? 12 : 0)
+                                    .padding(.vertical, section.isVocabulary ? 4 : 0)
+                                    .background {
+                                        if section.isVocabulary {
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .fill(controller.theme.vocabHighlightFill)
+                                        }
+                                    }
+                            }
 
                             VStack(alignment: .leading, spacing: 14) {
                                 Text(controller.isReviewAnswerRevealed ? "SHOWN ON PROJECTOR" : "TEACHER PREVIEW (HIDDEN FROM STUDENTS)")
@@ -1141,7 +1210,7 @@ public struct ControlCentreView: View {
 
             // Voice trigger strip + engine & context capacity indicator
             HStack(spacing: 8) {
-                Text("\"\(controller.wakePhrase)\" · \"\(controller.scrubPhrase)\" · \"\(controller.editPhrase)\" · \"\(controller.drawPhrase)\" · \"\(controller.newTopicPhrase)\"")
+                Text("\"\(controller.wakePhrase)\" · \"\(controller.vocabPhrase)\" · \"\(controller.scrubPhrase)\" · \"\(controller.editPhrase)\" · \"\(controller.drawPhrase)\" · \"\(controller.newTopicPhrase)\"")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
@@ -1231,6 +1300,7 @@ public struct ControlCentreView: View {
         case .scrub: return .red
         case .edit: return .purple
         case .diagram: return .teal
+        case .vocab: return Color(red: 0.80, green: 0.56, blue: 0.05)
         case .newTopic: return .blue
         }
     }
@@ -1246,6 +1316,8 @@ private struct KeycapBadge: View {
     var body: some View {
         Text(label)
             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(inverted ? Color.white.opacity(dimmed ? 0.55 : 0.95) : Color.primary.opacity(dimmed ? 0.35 : 0.78))
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
@@ -1257,6 +1329,7 @@ private struct KeycapBadge: View {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(inverted ? Color.white.opacity(0.25) : Color.primary.opacity(dimmed ? 0.08 : 0.18), lineWidth: 0.75)
             )
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -1287,18 +1360,21 @@ private struct PreviewCornellRow: View {
     @FocusState private var headingFocused: Bool
 
     var body: some View {
-        let headNatH = boardFont.measuredHeadingLineHeight(size: headingSize)
+        let headNatH = note.isVocabulary
+            ? boardFont.measuredVocabHeadingLineHeight(size: headingSize)
+            : boardFont.measuredHeadingLineHeight(size: headingSize)
         let hGap = max(0, rowHeight - headNatH)
         let hTopPad = max(0, hGap - 2)
+        let omitBullet = note.isVocabulary && note.points.count == 1 && note.points.first?.diagram == nil
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
-                // Cue / Heading Column
+                // Cue / Headings Column
                 VStack(alignment: .leading, spacing: 0) {
                     if isEditingHeading {
-                        TextField("Heading", text: $draftHeading, axis: .vertical)
+                        TextField(note.isVocabulary ? "Vocabulary word" : "Heading", text: $draftHeading, axis: .vertical)
                             .textFieldStyle(.roundedBorder)
-                            .font(boardFont.headingFont(size: headingSize))
+                            .font(note.isVocabulary ? boardFont.vocabHeadingFont(size: headingSize) : boardFont.headingFont(size: headingSize))
                             .focused($headingFocused)
                             .onSubmit { commitHeading() }
 
@@ -1318,11 +1394,31 @@ private struct PreviewCornellRow: View {
                                     .font(boardFont.indexFont(size: headingSize * 0.85))
                                     .foregroundStyle(isNewestSection ? theme.accentColor : theme.mutedText)
                             }
-                            Text(note.heading)
-                                .font(boardFont.headingFont(size: headingSize))
-                                .foregroundStyle(theme.primaryText)
-                                .lineSpacing(hGap)
-                                .fixedSize(horizontal: false, vertical: true)
+                            if note.isVocabulary {
+                                Text(note.heading)
+                                    .font(boardFont.vocabHeadingFont(size: headingSize))
+                                    .fontWeight(.bold)
+                                    .foregroundStyle(theme.primaryText)
+                                    .lineSpacing(hGap)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.leading, 8)
+                                    .padding(.trailing, 6)
+                                    .background {
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .fill(theme.vocabHighlightFill)
+                                            .overlay(alignment: .leading) {
+                                                RoundedRectangle(cornerRadius: 2)
+                                                    .fill(theme.vocabHighlightBorder)
+                                                    .frame(width: 2.5)
+                                            }
+                                    }
+                            } else {
+                                Text(note.heading)
+                                    .font(boardFont.headingFont(size: headingSize))
+                                    .foregroundStyle(theme.primaryText)
+                                    .lineSpacing(hGap)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         .padding(.top, hTopPad)
                         .padding(.bottom, 2)
@@ -1356,6 +1452,16 @@ private struct PreviewCornellRow: View {
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(theme.accentColor)
+
+                            Button {
+                                controller.toggleVocabularyStyle(sectionID: note.id)
+                            } label: {
+                                Image(systemName: note.isVocabulary ? "book.closed.fill" : "book.closed")
+                                    .font(.system(size: 10.5))
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(note.isVocabulary ? theme.vocabHighlightBorder : theme.mutedText)
+                            .help(note.isVocabulary ? "Convert back to regular heading" : "Mark as vocabulary word")
 
                             if index > 0 {
                                 Button {
@@ -1409,7 +1515,8 @@ private struct PreviewCornellRow: View {
                                 rowHeight: rowHeight,
                                 maxWidth: notesWidth - 4,
                                 showDifferentiatedNote: showDifferentiatedNote,
-                                controller: controller
+                                controller: controller,
+                                omitBullet: omitBullet
                             )
                             .id(point.id)
                         }
@@ -1417,7 +1524,7 @@ private struct PreviewCornellRow: View {
                         Button {
                             controller.addManualPoint(toSection: note.id)
                         } label: {
-                            Label("Add note point", systemImage: "plus.circle")
+                            Label(note.isVocabulary ? "Add definition" : "Add note point", systemImage: "plus.circle")
                                 .font(.system(size: 12))
                                 .foregroundStyle(theme.mutedText)
                         }
@@ -1472,9 +1579,12 @@ private struct PreviewStandardRow: View {
     @FocusState private var headingFocused: Bool
 
     var body: some View {
-        let headNatH = boardFont.measuredHeadingLineHeight(size: headingSize)
+        let headNatH = note.isVocabulary
+            ? boardFont.measuredVocabHeadingLineHeight(size: headingSize)
+            : boardFont.measuredHeadingLineHeight(size: headingSize)
         let hGap = max(0, rowHeight - headNatH)
         let hTopPad = max(0, hGap - 2)
+        let omitBullet = note.isVocabulary && note.points.count == 1 && note.points.first?.diagram == nil
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1485,9 +1595,9 @@ private struct PreviewStandardRow: View {
                 }
 
                 if isEditingHeading {
-                    TextField("Heading", text: $draftHeading, axis: .vertical)
+                    TextField(note.isVocabulary ? "Vocabulary word" : "Heading", text: $draftHeading, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
-                        .font(boardFont.headingFont(size: headingSize))
+                        .font(note.isVocabulary ? boardFont.vocabHeadingFont(size: headingSize) : boardFont.headingFont(size: headingSize))
                         .focused($headingFocused)
                         .onSubmit { commitHeading() }
                     Button("Save") { commitHeading() }
@@ -1496,6 +1606,28 @@ private struct PreviewStandardRow: View {
                     Button("Cancel") { isEditingHeading = false }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
+                } else if note.isVocabulary {
+                    Text(note.heading)
+                        .font(boardFont.vocabHeadingFont(size: headingSize))
+                        .fontWeight(.bold)
+                        .foregroundStyle(theme.primaryText)
+                        .lineSpacing(hGap)
+                        .padding(.leading, 8)
+                        .padding(.trailing, 6)
+                        .background {
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(theme.vocabHighlightFill)
+                                .overlay(alignment: .leading) {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(theme.vocabHighlightBorder)
+                                        .frame(width: 2.5)
+                                }
+                        }
+                        .onTapGesture {
+                            draftHeading = note.heading
+                            isEditingHeading = true
+                            headingFocused = true
+                        }
                 } else {
                     Text(note.heading)
                         .font(boardFont.headingFont(size: headingSize))
@@ -1517,6 +1649,13 @@ private struct PreviewStandardRow: View {
                         } label: {
                             Label("Point", systemImage: "plus").font(.system(size: 11))
                         }
+                        Button {
+                            controller.toggleVocabularyStyle(sectionID: note.id)
+                        } label: {
+                            Image(systemName: note.isVocabulary ? "book.closed.fill" : "book.closed")
+                        }
+                        .foregroundStyle(note.isVocabulary ? theme.vocabHighlightBorder : theme.mutedText)
+                        .help(note.isVocabulary ? "Convert back to regular heading" : "Mark as vocabulary word")
                         if index > 0 {
                             Button { controller.moveNote(id: note.id, direction: -1) } label: {
                                 Image(systemName: "arrow.up")
@@ -1553,7 +1692,8 @@ private struct PreviewStandardRow: View {
                             rowHeight: rowHeight,
                             maxWidth: maxContentWidth - (showNumbers ? 28 : 4),
                             showDifferentiatedNote: showDifferentiatedNote,
-                            controller: controller
+                            controller: controller,
+                            omitBullet: omitBullet
                         )
                         .id(point.id)
                     }
@@ -1592,6 +1732,7 @@ private struct EditablePreviewPointRow: View {
     let maxWidth: CGFloat
     let showDifferentiatedNote: Bool
     let controller: ClassroomSessionController
+    var omitBullet: Bool = false
 
     @State private var isHovered = false
     @State private var isEditing = false
@@ -1617,7 +1758,7 @@ private struct EditablePreviewPointRow: View {
                     .padding(.vertical, 4)
                 }
 
-                TextField(point.diagram != nil ? "Drawing instructions" : "Note point", text: $draftText, axis: .vertical)
+                TextField(point.diagram != nil ? "Drawing instructions" : (omitBullet ? "Definition" : "Note point"), text: $draftText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .font(boardFont.takeawayFont(size: bodySize - 0.5))
                     .focused($textFocused)
@@ -1652,10 +1793,12 @@ private struct EditablePreviewPointRow: View {
                             textFocused = true
                         }
                     } else {
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Text("•")
-                                .font(boardFont.headingFont(size: bodySize))
-                                .foregroundStyle(isNewestPoint ? theme.accentColor : theme.mutedText)
+                        HStack(alignment: .firstTextBaseline, spacing: omitBullet ? 0 : 7) {
+                            if !omitBullet {
+                                Text("•")
+                                    .font(boardFont.headingFont(size: bodySize))
+                                    .foregroundStyle(isNewestPoint ? theme.accentColor : theme.mutedText)
+                            }
                             Text(point.text)
                                 .font(boardFont.takeawayFont(size: bodySize))
                                 .foregroundStyle(theme.secondaryText)
@@ -1767,8 +1910,9 @@ private struct ControlsOverviewSheet: View {
                         .foregroundStyle(.secondary)
 
                     shortcutRow(badge: "\"\(controller.wakePhrase)\"", desc: "Capture explicit point under matching heading (or new heading)")
+                    shortcutRow(badge: "\"\(controller.vocabPhrase)\"", desc: "Capture a bold vocabulary word and its definition (also matches \"vocabulary word\")")
                     shortcutRow(badge: "\"\(controller.scrubPhrase)\"", desc: "Remove the last captured point or heading")
-                    shortcutRow(badge: "\"\(controller.editPhrase)\"", desc: "Trailing edit (speak change first, then cue) OR leading edit (say cue first, pause, speak change)")
+                    shortcutRow(badge: "\"\(controller.editPhrase)\"", desc: "Single or multi-action edit (move, delete, rename in one command) — trailing or leading cue")
                     shortcutRow(badge: "\"\(controller.drawPhrase)\"", desc: "Reserve a Square, Rectangle, or Circle drawing box with spoken instructions")
                     shortcutRow(badge: "\"\(controller.newTopicPhrase)\"", desc: "Move on to a new heading (also matches \"new heading\" / \"next topic\")")
 
@@ -1798,6 +1942,7 @@ private struct ControlsOverviewSheet: View {
                     shortcutRow(badge: "R", desc: "Start / Stop Session")
                     shortcutRow(badge: "C", desc: "Let's Change That (voice edit)")
                     shortcutRow(badge: "D", desc: "Add Drawing Space")
+                    shortcutRow(badge: "W", desc: "Vocab (capture or add vocabulary word)")
                     shortcutRow(badge: "N", desc: "New Topic / Heading")
                     shortcutRow(badge: "V", desc: "Enter / Exit Lesson Review")
                     shortcutRow(badge: "Z", desc: "Undo last change")
@@ -1938,6 +2083,103 @@ private struct DiagramComposerSheet: View {
         .onAppear {
             selectedSectionID = controller.newestSectionID ?? controller.notes.last?.id
         }
+    }
+}
+
+// MARK: - Vocabulary Word Composer Sheet
+
+private struct VocabComposerSheet: View {
+    @Bindable var controller: ClassroomSessionController
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var word: String = ""
+    @State private var definition: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Add Vocabulary Word")
+                .font(.system(size: 18, weight: .bold))
+
+            Text("Displays the word bold and highlighted in the Headings column with its definition in the Notes column.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Vocabulary Word")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Conqueror", text: $word)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Definition")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                TextField("e.g. A person who takes control of land by force.", text: $definition, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(2...4)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Board Preview")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                HStack(alignment: .top, spacing: 16) {
+                    Text(word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Conqueror" : word)
+                        .font(controller.boardFont.vocabHeadingFont(size: 16))
+                        .fontWeight(.bold)
+                        .foregroundStyle(controller.theme.primaryText)
+                        .padding(.leading, 8)
+                        .padding(.trailing, 6)
+                        .padding(.vertical, 2)
+                        .background {
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(controller.theme.vocabHighlightFill)
+                                .overlay(alignment: .leading) {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(controller.theme.vocabHighlightBorder)
+                                        .frame(width: 2.5)
+                                }
+                        }
+                        .frame(maxWidth: 160, alignment: .leading)
+
+                    Text(definition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "A person who takes control of land by force." : definition)
+                        .font(controller.boardFont.takeawayFont(size: 14))
+                        .foregroundStyle(controller.theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(controller.theme.canvasColor)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(controller.theme.dividerColor, lineWidth: 1)
+                )
+            }
+
+            HStack {
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Spacer()
+
+                Button("Add Vocabulary Word") {
+                    controller.addManualVocabulary(word: word, definition: definition)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 490)
     }
 }
 

@@ -50,13 +50,13 @@ struct PipelineTests {
 
         // Cumulative volatile utterance with ONE "note that" stays at occurrenceIndex == 1
         let v1 = detector.scanLatest(in: "So note that")
-        let v2 = detector.scanLatest(in: "So note that vocab conqueror means to take")
-        let v3 = detector.scanLatest(in: "So note that vocab conqueror means to take control of a land by force.")
+        let v2 = detector.scanLatest(in: "So note that a conqueror means to take")
+        let v3 = detector.scanLatest(in: "So note that a conqueror means to take control of a land by force.")
         #expect(v1?.command == .note)
         #expect(v1?.occurrenceIndex == 1)
         #expect(v2?.occurrenceIndex == 1)
         #expect(v3?.occurrenceIndex == 1)
-        #expect(v3?.textAfterPhrase == "vocab conqueror means to take control of a land by force")
+        #expect(v3?.textAfterPhrase == "a conqueror means to take control of a land by force")
 
         // A genuinely second trigger in the same utterance increments occurrenceIndex to 2
         let two = detector.scanLatest(in: "William invaded in 1066. Note that. Also a monarch is a ruler. Note that.")
@@ -170,8 +170,192 @@ struct PipelineTests {
         }
     }
 
+    @Test("VoiceCommandDetector handles vocab cues, ignores bare vocabulary, and merges trailing note that")
+    func vocabVoiceCommandDetection() {
+        let detector = VoiceCommandDetector()
+        #expect(detector.scanLatest(in: "We should build our vocabulary this week.") == nil)
+
+        let v1 = detector.scanLatest(in: "Vocab word, conqueror means a person who takes control of land by force.")
+        #expect(v1?.command == .vocab)
+        #expect(v1?.textAfterPhrase.contains("conqueror means") == true)
+
+        let v2 = detector.scanLatest(in: "Vocabulary word: bauble is a round Christmas tree ornament.")
+        #expect(v2?.command == .vocab)
+        #expect(v2?.textAfterPhrase.contains("bauble is a round") == true)
+
+        // Smart non-doubling merge: trailing "Note that." keeps occurrenceIndex == 1 and emits .vocab
+        let merged = detector.scanLatest(in: "Vocab: bauble means an ornament. Note that.")
+        #expect(merged?.command == .vocab)
+        #expect(merged?.occurrenceIndex == 1)
+        #expect(merged?.textAfterPhrase == "bauble means an ornament")
+    }
+
+    @Test("NoteDistiller parses multi-action edits, ADD_VOCAB, vocab entries, and protects vocab sections")
+    func multiActionEditsAndVocabDistillation() {
+        let twoActionRaw = """
+        OP: MOVE_POINT
+        SECTION: 1
+        POINT_INDEX: 2
+        TARGET_SECTION: 2
+        HEADING: NONE
+        POINT: NONE
+        SIMPLE: NONE
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        ---
+        OP: DELETE_POINT
+        SECTION: 2
+        POINT_INDEX: 1
+        TARGET_SECTION: NONE
+        HEADING: NONE
+        POINT: NONE
+        SIMPLE: NONE
+        DIAGRAM: NONE
+        DIAGRAM_LABEL: NONE
+        MESSAGE: Moved point and removed note
+        END
+        """
+        let twoParsed = NoteDistiller.parseEditResponse(twoActionRaw)
+        #expect(twoParsed.actions.count == 2)
+        #expect(twoParsed.actions[0].operation == .movePoint)
+        #expect(twoParsed.actions[0].sectionIndex == 1)
+        #expect(twoParsed.actions[0].pointIndex == 2)
+        #expect(twoParsed.actions[0].targetSectionIndex == 2)
+        #expect(twoParsed.actions[1].operation == .deletePoint)
+        #expect(twoParsed.actions[1].sectionIndex == 2)
+        #expect(twoParsed.actions[1].pointIndex == 1)
+        #expect(twoParsed.summaryMessage == "Moved point and removed note")
+
+        let threeActionRaw = """
+        OP: DELETE_POINT
+        SECTION: 1
+        POINT_INDEX: 2
+        ---
+        OP: MOVE_POINT
+        SECTION: 2
+        POINT_INDEX: 1
+        TARGET_SECTION: 1
+        ---
+        OP: UPDATE_HEADING
+        SECTION: 1
+        HEADING: Medieval Society
+        ---
+        OP: ADD_VOCAB
+        HEADING: Vassal
+        POINT: A person granted land in exchange for loyalty.
+        END
+        """
+        let multiParsed = NoteDistiller.parseEditResponse(threeActionRaw)
+        #expect(multiParsed.actions.count == 4)
+        #expect(multiParsed.actions[2].operation == .updateHeading)
+        #expect(multiParsed.actions[2].heading == "Medieval Society")
+        #expect(multiParsed.actions[3].operation == .addVocab)
+        #expect(multiParsed.actions[3].isVocabulary == true)
+        #expect(multiParsed.summaryMessage == "Applied 4 changes")
+
+        // Compound heuristic fallback handles "move ... and remove ..."
+        let sections = [
+            ClassroomNote(heading: "Pagan Tree Origins", points: [NotePoint(text: "Boniface cut down Thor's tree.")]),
+            ClassroomNote(heading: "Replacement Tree", points: [NotePoint(text: "Wrong stub.")])
+        ]
+        let fbCompound = NoteDistiller.heuristicEditFallback(
+            instruction: "move the Boniface point to the replacement tree heading and remove the note under replacement tree",
+            currentSections: sections
+        )
+        #expect(fbCompound.actions.count == 2)
+        #expect(fbCompound.actions[0].operation == .movePoint)
+        #expect(fbCompound.actions[1].operation == .deletePoint)
+
+        // Vocab parsing & heuristic fallback
+        let vocabParsed = NoteDistiller.parseVocabCapture("WORD: Bauble\nDEFINITION: A glossy round ornament hung on a Christmas tree.\nSIMPLE: Glossy tree ornament.\nEND")
+        #expect(vocabParsed.word == "Bauble")
+        #expect(vocabParsed.definition.contains("ornament"))
+
+        let vocabFB = NoteDistiller.heuristicVocabFallback(source: "Vocab word: conqueror means a person who takes control of land by force")
+        #expect(vocabFB.isVocabulary == true)
+        #expect(vocabFB.heading == "Conqueror")
+        #expect(vocabFB.takeaway == "A person who takes control of land by force.")
+
+        // Guard against appending regular notes into [VOCAB] sections
+        let mixed = [
+            ClassroomNote(heading: "Pagan Tree Origins", points: [NotePoint(text: "Thor's oak.")]),
+            ClassroomNote(heading: "Conqueror", points: [NotePoint(text: "Takes land by force.")], isVocabulary: true)
+        ]
+        #expect(NoteDistiller.applyActionConstraints(.appendToSection(2), existingSections: mixed, forceAppendToLastSection: false, forceNewHeading: false) == .newSection)
+        #expect(NoteDistiller.applyActionConstraints(.newSection, existingSections: mixed, forceAppendToLastSection: true, forceNewHeading: false) == .appendToSection(1))
+
+        // Revised Concise Summary prompt includes fluff-stripping guidance and examples
+        let prompt = NoteDistiller.systemPrompt(for: .conciseSummary)
+        #expect(prompt.contains("most notably"))
+        #expect(prompt.contains("Fruit hung on early Christmas trees"))
+        #expect(prompt.contains("Boniface tells the Norse people"))
+    }
+
+    @Test("ClassroomSessionController executes multi-action edits safely with snapshot UUIDs and single undo")
+    @MainActor
+    func controllerMultiActionBatchAndUndo() {
+        let controller = ClassroomSessionController()
+        let p1 = NotePoint(text: "Saint Boniface cut down Thor's oak tree.")
+        let p2 = NotePoint(text: "Boniface tells the Norse people about the pine tree.")
+        let pBad = NotePoint(text: "So it didn't originally take my new topic.")
+        controller.notes = [
+            ClassroomNote(heading: "Pagan Tree Origins", points: [p1, p2]),
+            ClassroomNote(heading: "Replacement Tree", points: [pBad])
+        ]
+
+        // Exact Christmas transcript scenario: move [1.2] -> [2] AND delete original [2.1]
+        let christmasBatch = VoiceEditResult(
+            actions: [
+                VoiceEditAction(operation: .movePoint, sectionIndex: 1, pointIndex: 2, targetSectionIndex: 2),
+                VoiceEditAction(operation: .deletePoint, sectionIndex: 2, pointIndex: 1)
+            ],
+            summaryMessage: "Moved point and removed note",
+            engineUsed: "Test"
+        )
+        controller.applyVoiceEdit(christmasBatch)
+        #expect(controller.notes[0].points.count == 1)
+        #expect(controller.notes[0].points[0].id == p1.id)
+        #expect(controller.notes[1].points.count == 1)
+        #expect(controller.notes[1].points[0].id == p2.id)
+
+        // Single undo reverts the entire multi-action batch
+        controller.undo()
+        #expect(controller.notes[0].points.count == 2)
+        #expect(controller.notes[1].points.count == 1)
+        #expect(controller.notes[1].points[0].id == pBad.id)
+
+        // Delete [1] + Rename [2] avoids index shift bug
+        let shiftSafeBatch = VoiceEditResult(
+            actions: [
+                VoiceEditAction(operation: .deleteHeading, sectionIndex: 1),
+                VoiceEditAction(operation: .updateHeading, sectionIndex: 2, heading: "Pine Tree Tradition")
+            ],
+            summaryMessage: "Applied 2 changes",
+            engineUsed: "Test"
+        )
+        controller.applyVoiceEdit(shiftSafeBatch)
+        #expect(controller.notes.count == 1)
+        #expect(controller.notes[0].heading == "Pine Tree Tradition")
+
+        // ADD_HEADING (synthetic #3) + MOVE_POINT into newly created heading
+        controller.undo()
+        let createAndMoveBatch = VoiceEditResult(
+            actions: [
+                VoiceEditAction(operation: .addHeading, heading: "Christmas Ornaments"),
+                VoiceEditAction(operation: .movePoint, sectionIndex: 1, pointIndex: 2, targetSectionIndex: 3)
+            ],
+            summaryMessage: "Created heading and moved point",
+            engineUsed: "Test"
+        )
+        controller.applyVoiceEdit(createAndMoveBatch)
+        #expect(controller.notes.count == 3)
+        #expect(controller.notes[2].heading == "Christmas Ornaments")
+        #expect(controller.notes[2].points.first?.id == p2.id)
+    }
+
     @Test("AppUpdater semver comparison handles leading v and differing lengths")
     func updaterVersionComparison() {
+        #expect(AppUpdater.isVersion("2.2.0", newerThan: "2.1.0") == true)
         #expect(AppUpdater.isVersion("2.1.0", newerThan: "2.0.0") == true)
         #expect(AppUpdater.isVersion("v2.10.0", newerThan: "2.2.0") == true)
         #expect(AppUpdater.isVersion("2.1", newerThan: "2.0.9") == true)
@@ -179,7 +363,7 @@ struct PipelineTests {
         #expect(AppUpdater.isVersion("2.0.9", newerThan: "2.1.0") == false)
     }
 
-    @Test("NoteExporter produces multi-point Markdown, Cornell/Standard PDFs across all fonts and Ruled Paper theme")
+    @Test("NoteExporter produces multi-point Markdown, vocab highlights, Cornell/Standard PDFs across all fonts and Ruled Paper theme")
     func exportMarkdownAndPDF() {
         let notes = [
             ClassroomNote(
@@ -193,6 +377,13 @@ struct PipelineTests {
                         text: "Oxygen is released as a byproduct through tiny leaf pores."
                     )
                 ]
+            ),
+            ClassroomNote(
+                heading: "Chloroplast",
+                points: [
+                    NotePoint(text: "The organelle inside plant cells where photosynthesis occurs.")
+                ],
+                isVocabulary: true
             ),
             ClassroomNote(
                 heading: "Leaf Structure Sketch",
@@ -214,6 +405,9 @@ struct PipelineTests {
         let md = NoteExporter.renderMarkdown(lessonTitle: "Biology — Plant Energy", notes: notes)
         #expect(md.contains("# Biology — Plant Energy"))
         #expect(md.contains("## 1. Photosynthesis Converts Light Energy"))
+        #expect(md.contains("## 2. **Chloroplast** _(Vocab)_"))
+        #expect(md.contains("The organelle inside plant cells where photosynthesis occurs."))
+        #expect(!md.contains("- The organelle inside plant cells"))
         #expect(md.contains("- Chloroplasts use sunlight"))
         #expect(md.contains("[Rectangle drawing space: Cross-section diagram of a leaf]"))
 
@@ -244,11 +438,13 @@ struct PipelineTests {
             entries: [
                 LiveTranscriptEntry(text: "Let's talk about how plants make food.", triggeredNote: false),
                 LiveTranscriptEntry(text: "Photosynthesis turns sunlight into glucose. Note that.", triggeredNote: true, commandKind: .note),
+                LiveTranscriptEntry(text: "Vocab word chloroplast.", triggeredNote: true, commandKind: .vocab),
                 LiveTranscriptEntry(text: "Scrub that.", triggeredNote: true, commandKind: .scrub),
                 LiveTranscriptEntry(text: "New topic.", triggeredNote: true, commandKind: .newTopic)
             ]
         )
         #expect(transcript.contains("[NOTE]"))
+        #expect(transcript.contains("[VOCAB]"))
         #expect(transcript.contains("[SCRUB]"))
         #expect(transcript.contains("[TOPIC]"))
     }

@@ -31,8 +31,13 @@ public enum NoteExporter {
             lines.append("_No notes captured yet._")
         } else {
             for (index, note) in notes.enumerated() {
-                lines.append("## \(index + 1). \(note.heading)")
+                if note.isVocabulary {
+                    lines.append("## \(index + 1). **\(note.heading)** _(Vocab)_")
+                } else {
+                    lines.append("## \(index + 1). \(note.heading)")
+                }
                 if includeTakeaways {
+                    let singleDef = note.isVocabulary && note.points.count == 1 && note.points.first?.diagram == nil
                     for point in note.points {
                         if let diagram = point.diagram {
                             let label = diagram.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,7 +45,7 @@ public enum NoteExporter {
                         } else {
                             let text = point.text.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !text.isEmpty {
-                                lines.append("- \(text)")
+                                lines.append(singleDef ? text : "- \(text)")
                             }
                         }
                     }
@@ -210,15 +215,30 @@ public enum NoteExporter {
         attrStr.draw(in: NSRect(x: rect.minX + horizPad, y: drawY, width: textMaxW, height: ceil(textRect.height) + 4))
     }
 
+    private static func drawVocabHighlightRect(
+        in rect: NSRect,
+        theme: BoardTheme
+    ) {
+        let bgPath = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+        theme.pdfVocabHighlightFill.setFill()
+        bgPath.fill()
+
+        let barRect = NSRect(x: rect.minX, y: rect.minY, width: 2.5, height: rect.height)
+        let barPath = NSBezierPath(roundedRect: barRect, xRadius: 1.25, yRadius: 1.25)
+        theme.pdfVocabHighlightBorder.setFill()
+        barPath.fill()
+    }
+
     private static func measurePointsHeight(
         points: [NotePoint],
         width: CGFloat,
         bodyFont: NSFont,
         bodyPara: NSParagraphStyle,
-        secondaryColor: NSColor
+        secondaryColor: NSColor,
+        omitBullet: Bool = false
     ) -> CGFloat {
         guard !points.isEmpty else { return 0 }
-        let bulletIndent: CGFloat = 12
+        let bulletIndent: CGFloat = omitBullet ? 0 : 12
         let textWidth = max(40, width - bulletIndent)
         var total: CGFloat = 0
 
@@ -253,9 +273,10 @@ public enum NoteExporter {
         bodyFont: NSFont,
         bulletFont: NSFont,
         bodyPara: NSParagraphStyle,
-        theme: BoardTheme
+        theme: BoardTheme,
+        omitBullet: Bool = false
     ) {
-        let bulletIndent: CGFloat = 12
+        let bulletIndent: CGFloat = omitBullet ? 0 : 12
         let textWidth = max(40, width - bulletIndent)
         var y = startY
 
@@ -272,11 +293,13 @@ public enum NoteExporter {
             } else {
                 let text = point.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {
-                    let bulletAttr = NSAttributedString(
-                        string: "•",
-                        attributes: [.font: bulletFont, .foregroundColor: theme.pdfMutedInk]
-                    )
-                    bulletAttr.draw(at: NSPoint(x: x, y: y))
+                    if !omitBullet {
+                        let bulletAttr = NSAttributedString(
+                            string: "•",
+                            attributes: [.font: bulletFont, .foregroundColor: theme.pdfMutedInk]
+                        )
+                        bulletAttr.draw(at: NSPoint(x: x, y: y))
+                    }
 
                     let attr = NSAttributedString(
                         string: text,
@@ -334,6 +357,7 @@ public enum NoteExporter {
         let metaFont = fontStyle.pdfBodyFont(size: 10.5)
         let numFont = fontStyle.pdfBodyFont(size: 13.5)
         let headingFont = fontStyle.pdfHeadingFont(size: 15.5)
+        let vocabHeadingFont = fontStyle.pdfVocabHeadingFont(size: 15.5)
         let bodyFont = fontStyle.pdfBodyFont(size: 11.4)
         let bulletFont = fontStyle.pdfHeadingFont(size: 12)
         let footerFont = NSFont(name: "Avenir Next", size: 9) ?? NSFont.systemFont(ofSize: 9)
@@ -401,21 +425,26 @@ public enum NoteExporter {
         let textWidth = contentWidth - indentX
 
         for (index, note) in notes.enumerated() {
+            let effectiveHeadingFont = note.isVocabulary ? vocabHeadingFont : headingFont
             let headingAttr = NSAttributedString(
                 string: note.heading,
-                attributes: [.font: headingFont, .foregroundColor: theme.pdfPrimaryInk, .paragraphStyle: headingPara]
+                attributes: [.font: effectiveHeadingFont, .foregroundColor: theme.pdfPrimaryInk, .paragraphStyle: headingPara]
             )
-            let headingHeight = ceil(headingAttr.boundingRect(
-                with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+            let headingMeasureW = note.isVocabulary ? max(40, textWidth - 16) : textWidth
+            let headingBounds = headingAttr.boundingRect(
+                with: NSSize(width: headingMeasureW, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]
-            ).height)
+            )
+            let headingHeight = ceil(headingBounds.height)
             let pts = includeTakeaways ? note.points : []
+            let omitBullet = note.isVocabulary && pts.count == 1 && pts.first?.diagram == nil
             let ptsHeight = measurePointsHeight(
                 points: pts,
                 width: textWidth,
                 bodyFont: bodyFont,
                 bodyPara: bodyPara,
-                secondaryColor: theme.pdfSecondaryInk
+                secondaryColor: theme.pdfSecondaryInk,
+                omitBullet: omitBullet
             )
 
             let blockHeight = headingHeight + (ptsHeight > 0 ? ptsHeight + 8 : 0) + 22
@@ -431,7 +460,16 @@ public enum NoteExporter {
                 numAttr.draw(at: NSPoint(x: marginX, y: cursorY + 2))
             }
 
-            headingAttr.draw(in: NSRect(x: textX, y: cursorY, width: textWidth, height: headingHeight + 4))
+            if note.isVocabulary {
+                let highlightW = min(textWidth, ceil(headingBounds.width) + 16)
+                drawVocabHighlightRect(
+                    in: NSRect(x: textX, y: cursorY - 2, width: highlightW, height: headingHeight + 4),
+                    theme: theme
+                )
+                headingAttr.draw(in: NSRect(x: textX + 8, y: cursorY, width: headingMeasureW, height: headingHeight + 4))
+            } else {
+                headingAttr.draw(in: NSRect(x: textX, y: cursorY, width: textWidth, height: headingHeight + 4))
+            }
             cursorY += headingHeight
 
             if !pts.isEmpty {
@@ -444,7 +482,8 @@ public enum NoteExporter {
                     bodyFont: bodyFont,
                     bulletFont: bulletFont,
                     bodyPara: bodyPara,
-                    theme: theme
+                    theme: theme,
+                    omitBullet: omitBullet
                 )
                 cursorY += ptsHeight
             }
@@ -507,6 +546,7 @@ public enum NoteExporter {
         let metaFont = fontStyle.pdfBodyFont(size: 10.5)
         let columnLabelFont = NSFont(name: "Avenir Next Demi Bold", size: 9.5) ?? NSFont.systemFont(ofSize: 9.5, weight: .semibold)
         let cueFont = fontStyle.pdfHeadingFont(size: 12.5)
+        let vocabCueFont = fontStyle.pdfVocabHeadingFont(size: 12.5)
         let bodyFont = fontStyle.pdfBodyFont(size: 11.1)
         let bulletFont = fontStyle.pdfHeadingFont(size: 11.5)
         let footerFont = NSFont(name: "Avenir Next", size: 9) ?? NSFont.systemFont(ofSize: 9)
@@ -590,7 +630,7 @@ public enum NoteExporter {
                 .font: columnLabelFont,
                 .foregroundColor: theme.pdfMutedInk
             ]
-            NSAttributedString(string: "CUES & HEADINGS", attributes: colAttrs)
+            NSAttributedString(string: "HEADINGS", attributes: colAttrs)
                 .draw(at: NSPoint(x: marginX, y: cursorY))
             NSAttributedString(string: "NOTES", attributes: colAttrs)
                 .draw(at: NSPoint(x: notesColumnX, y: cursorY))
@@ -607,26 +647,31 @@ public enum NoteExporter {
 
         for (index, note) in notes.enumerated() {
             let prefix = showNumbers ? "\(index + 1). " : ""
+            let effectiveCueFont = note.isVocabulary ? vocabCueFont : cueFont
+            let cueMeasureW = note.isVocabulary ? max(40, cueColumnWidth - 16) : cueColumnWidth
             let cueAttr = NSAttributedString(
                 string: prefix + note.heading,
                 attributes: [
-                    .font: cueFont,
+                    .font: effectiveCueFont,
                     .foregroundColor: theme.pdfPrimaryInk,
                     .paragraphStyle: cuePara
                 ]
             )
-            let cueHeight = ceil(cueAttr.boundingRect(
-                with: NSSize(width: cueColumnWidth, height: .greatestFiniteMagnitude),
+            let cueBounds = cueAttr.boundingRect(
+                with: NSSize(width: cueMeasureW, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]
-            ).height)
+            )
+            let cueHeight = ceil(cueBounds.height)
 
             let pts = includeTakeaways ? note.points : []
+            let omitBullet = note.isVocabulary && pts.count == 1 && pts.first?.diagram == nil
             let notesHeight = measurePointsHeight(
                 points: pts,
                 width: notesColumnWidth,
                 bodyFont: bodyFont,
                 bodyPara: bodyPara,
-                secondaryColor: theme.pdfSecondaryInk
+                secondaryColor: theme.pdfSecondaryInk,
+                omitBullet: omitBullet
             )
 
             let minRowHeight: CGFloat = pts.isEmpty ? 36 : 26
@@ -637,7 +682,16 @@ public enum NoteExporter {
                 beginPage(isFirstPage: false)
             }
 
-            cueAttr.draw(in: NSRect(x: marginX, y: cursorY, width: cueColumnWidth, height: cueHeight + 4))
+            if note.isVocabulary {
+                let highlightW = min(cueColumnWidth, ceil(cueBounds.width) + 16)
+                drawVocabHighlightRect(
+                    in: NSRect(x: marginX, y: cursorY - 2, width: highlightW, height: cueHeight + 4),
+                    theme: theme
+                )
+                cueAttr.draw(in: NSRect(x: marginX + 8, y: cursorY, width: cueMeasureW, height: cueHeight + 4))
+            } else {
+                cueAttr.draw(in: NSRect(x: marginX, y: cursorY, width: cueColumnWidth, height: cueHeight + 4))
+            }
 
             if !pts.isEmpty {
                 drawPoints(
@@ -648,7 +702,8 @@ public enum NoteExporter {
                     bodyFont: bodyFont,
                     bulletFont: bulletFont,
                     bodyPara: bodyPara,
-                    theme: theme
+                    theme: theme,
+                    omitBullet: omitBullet
                 )
             }
 
