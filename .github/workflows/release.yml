@@ -1,0 +1,63 @@
+name: Build & Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag override (defaults to v<CFBundleShortVersionString>)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain & ensure cmake
+        run: |
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+          command -v cmake >/dev/null || brew install cmake
+          cmake --version
+
+      - name: Build offline LLM helper (model-free)
+        run: ./scripts/setup_deps.sh
+
+      - name: Run Swift unit tests
+        run: swift test --disable-sandbox --skip endToEndSpeechTranscriberToDistilledNote
+
+      - name: Bundle & sign lightweight Note That.app
+        run: ./scripts/bundle_app.sh
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ -n "$INPUT_TAG" ]]; then
+            RELEASE_TAG="$INPUT_TAG"
+          elif [[ "$REF_TYPE" == "tag" ]]; then
+            RELEASE_TAG="$REF_NAME"
+          else
+            RELEASE_TAG=""
+          fi
+          if [[ -n "$RELEASE_TAG" ]]; then
+            ./scripts/publish_release.sh "$RELEASE_TAG"
+          else
+            ./scripts/publish_release.sh
+          fi
