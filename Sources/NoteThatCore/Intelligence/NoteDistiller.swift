@@ -1488,7 +1488,8 @@ public actor NoteDistiller {
         let shortThreshold = isDiagram ? 5 : 6
         if origWords.count <= shortThreshold {
             guard simpWords.count >= 3,
-                  (simpWords.count * 100 <= origWords.count * 70 || wordOverlap < 0.50) else {
+                  simpWords.count * 100 <= origWords.count * 70,
+                  wordOverlap < 0.50 else {
                 return ""
             }
             return cleanSimple
@@ -2169,7 +2170,7 @@ public actor NoteDistiller {
             )
         }
 
-        if lower.contains("move") && currentSections.count >= 2 {
+        if lower.range(of: #"\bmove\b"#, options: .regularExpression) != nil && currentSections.count >= 2 {
             var targetIdx: Int?
             for (idx, sec) in currentSections.enumerated() {
                 if !sec.heading.isEmpty && lower.contains(sec.heading.lowercased()) {
