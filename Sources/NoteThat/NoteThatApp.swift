@@ -67,12 +67,10 @@ final class DirectKeyMonitor {
     ) {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated {
-                if controller.handleDirectKeyDown(event, onOpenBoardWindow: onOpenBoardWindow) {
-                    return nil
-                }
-                return event
+            let handled = MainActor.assumeIsolated {
+                controller.handleDirectKeyDown(event, onOpenBoardWindow: onOpenBoardWindow)
             }
+            return handled ? nil : event
         }
     }
 }
