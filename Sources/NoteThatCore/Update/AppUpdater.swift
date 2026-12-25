@@ -83,7 +83,7 @@ public final class AppUpdater {
 
     // MARK: - Semver Comparison
 
-    public static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
+    nonisolated public static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
         let parse: (String) -> [Int] = { raw in
             let cleaned = raw
                 .trimmingCharacters(in: .whitespacesAndNewlines)

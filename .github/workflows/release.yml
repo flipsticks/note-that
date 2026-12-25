@@ -33,6 +33,16 @@ jobs:
           command -v cmake >/dev/null || brew install cmake
           cmake --version
 
+      - name: Cache llama.cpp build
+        uses: actions/cache@v4
+        with:
+          path: |
+            vendor/llama.cpp
+            vendor/llama-build
+          key: ${{ runner.os }}-${{ runner.arch }}-llama-${{ hashFiles('scripts/setup_deps.sh', 'Helpers/notethat_llm.cpp') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-llama-
+
       - name: Build offline LLM helper (model-free)
         run: ./scripts/setup_deps.sh
 

@@ -1799,21 +1799,24 @@ private struct KeycapBadge: View {
     var inverted: Bool = false
 
     var body: some View {
+        let fgColor: Color = inverted
+            ? Color.white.opacity(dimmed ? 0.55 : 0.95)
+            : Color.primary.opacity(dimmed ? 0.35 : 0.78)
+        let bgColor: Color = inverted
+            ? Color.white.opacity(dimmed ? 0.12 : 0.22)
+            : Color.primary.opacity(dimmed ? 0.04 : 0.09)
+        let borderColor: Color = inverted
+            ? Color.white.opacity(0.25)
+            : Color.primary.opacity(dimmed ? 0.08 : 0.18)
+
         Text(label)
             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
             .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(inverted ? Color.white.opacity(dimmed ? 0.55 : 0.95) : Color.primary.opacity(dimmed ? 0.35 : 0.78))
+            .foregroundStyle(fgColor)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(inverted ? Color.white.opacity(dimmed ? 0.12 : 0.22) : Color.primary.opacity(dimmed ? 0.04 : 0.09))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(inverted ? Color.white.opacity(0.25) : Color.primary.opacity(dimmed ? 0.08 : 0.18), lineWidth: 0.75)
-            )
+            .background(RoundedRectangle(cornerRadius: 4).fill(bgColor))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(borderColor, lineWidth: 0.75))
             .fixedSize(horizontal: true, vertical: false)
     }
 }

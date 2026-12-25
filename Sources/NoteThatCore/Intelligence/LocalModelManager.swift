@@ -7,11 +7,11 @@ import Observation
 @MainActor
 @Observable
 public final class LocalModelManager {
-    public static let defaultModelFilename = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
-    public static let defaultModelDisplayName = "Qwen 3 4B"
-    public static let estimatedModelBytes: Int64 = 2_497_281_120
-    public static let estimatedDownloadSizeLabel = "~2.5 GB"
-    public static let defaultModelDownloadURL = URL(
+    nonisolated public static let defaultModelFilename = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    nonisolated public static let defaultModelDisplayName = "Qwen 3 4B"
+    nonisolated public static let estimatedModelBytes: Int64 = 2_497_281_120
+    nonisolated public static let estimatedDownloadSizeLabel = "~2.5 GB"
+    nonisolated public static let defaultModelDownloadURL = URL(
         string: "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
     )!
 
@@ -48,19 +48,19 @@ public final class LocalModelManager {
         return nil
     }
 
-    public static func managedModelURL() -> URL {
+    nonisolated public static func managedModelURL() -> URL {
         LocalLLMWorker.applicationSupportModelsDirectory()
             .appendingPathComponent(defaultModelFilename)
     }
 
-    public static func hasGGUFMagicHeader(at url: URL) -> Bool {
+    nonisolated public static func hasGGUFMagicHeader(at url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
         let header = (try? handle.read(upToCount: 4)) ?? Data()
         return header == Data("GGUF".utf8)
     }
 
-    public static func formatByteCount(_ bytes: Int64) -> String {
+    nonisolated public static func formatByteCount(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         formatter.allowedUnits = [.useMB, .useGB]
