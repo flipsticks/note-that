@@ -1,11 +1,12 @@
 # Note That
 
-A self-contained, completely offline macOS classroom note-taking app for Apple Silicon (macOS 26+), designed to run smoothly on an 8 GB MacBook Neo–spec machine and scale up to 32K context on higher-RAM Macs.
+A lightweight, offline macOS classroom note-taking app for Apple Silicon (macOS 26+). Ships without an embedded AI model (~15 MB app, ~6–7 MB download) using **Apple On-Device Foundation Models** out of the box, with a one-click optional **Qwen 3 4B (~2.5 GB)** download inside **Settings** for sharper grouping, edits, and up to 32K context.
 
 Speak naturally with your class. Whenever you or a student makes a point worth keeping, say **"note that"**—the point is placed cleanly under a matching existing heading (or creates a new heading when you move on via **"new topic"**). Say **"vocab"** / **"vocabulary word"** to add a bold highlighted term and definition, **"draw that"** to reserve a large 7-row blank shape with spoken instructions for students to sketch themselves, **"scrub that"** to undo the last point or heading, or **"let's change that"** for either a **trailing** or **leading** edit (including **multi-action** edits like moving, deleting, and renaming in a single command).
 
-## Features (v2.2)
+## Features (v2.3)
 
+- **Lightweight Model-Free App & Optional Qwen 3 4B Download**: Ships using macOS 26 **Apple On-Device** (`~0 GB extra RAM`) with no embedded model. Download or delete the optional **Qwen 3 4B (~2.5 GB)** model anytime inside **Settings → Note Generation & Capacity** (stored in `~/Library/Application Support/Note That/Models`). Model Quality tiers are ordered smallest to largest with RAM estimates (**Light**, **Standard**, **Large**).
 - **Multi-Action `"Let's Change That"` Edits**: Combine multiple board edits in one spoken instruction (e.g., move a point, delete another note, and rename a heading at once). Executes safely via original section/point UUID snapshots inside a single Undo step.
 - **Revised Concise Summary Wording Style (Default)**: Preserves your core words, names, and exact meaning while stripping conversational fluff, attention-getters, filler, and speech stutters into one crisp, presentation-ready sentence.
 - **Vocabulary Word Capture (`"vocab"` / `"vocabulary word"` / `W`)**: Adds a standalone vocabulary entry with the word **bold and softly highlighted** (amber wash + left accent bar) in the **Headings** column and its clean definition in the **Notes** column. Protected from accidental appends, toggleable on hover, styled consistently in Review Mode, Markdown, and PDF exports.
@@ -18,8 +19,8 @@ Speak naturally with your class. Whenever you or a student makes a point worth k
 - **Explicit Capture & Prior-Two-Heading Continuity**: Splits earlier background speech from newest speech after the last note so explicit `"note that"` remarks are always captured (even if casual or off-topic) without re-capturing older lines, and prioritizes grouping under the prior two topical headings (with an optional **Stay Until New Topic** lock).
 - **Contextual Differentiated Note (Green Star)**: Displays a concise simplified summary beneath *only the latest* point or drawing box when genuinely shorter/simpler than the original—automatically omitted when redundant.
 - **Vocal Student Drawing Spaces (`"draw that"`)**: Extracts **Square**, **Rectangle**, or **Circle** shape and student-facing caption straight from speech (or via the **Draw** modal / `D`).
-- **Live AI Context Window Meter & Up to 32K Capacity**: Toggle **Context** at the top of the Live Transcript pane to inspect exact `used / max` tokens, remaining headroom, breakdown (`Sys · Board · Speech`), and switch capacity live (`Auto / 8K / 16K / 32K`).
-- **In-App GitHub Auto-Updater**: Automatically checks `flipsticks/note-that` GitHub Releases on launch and shows an **Update vX.Y.Z** pill when a newer release exists. Lightweight update zips (`scripts/publish_release.sh`) preserve your existing Mac's bundled 2.3 GB offline GGUF model automatically.
+- **Live AI Context Window Meter & Up to 32K Capacity**: Toggle **Context** at the top of the Live Transcript pane to inspect exact `used / max` tokens, remaining headroom, breakdown (`Sys · Board · Speech`), and switch capacity live (`Auto / 8K / 16K / 32K`) when using a local GGUF model.
+- **In-App GitHub Auto-Updater**: Automatically checks `flipsticks/note-that` GitHub Releases on launch and shows an **Update vX.Y.Z** pill when a newer release exists. Release zips (`scripts/publish_release.sh`) ship model-free and automatically migrate any legacy bundled GGUF model into Application Support.
 - **Ruled Paper Theme & 10 Bundled Offline Fonts**: Warm loose-leaf **Ruled Paper** (pale-blue rows, crisp red border/margin lines, deep navy pen ink—no punch holes; soft highlight reserved strictly for vocabulary terms) plus Whiteboard, Ivory Paper, Dark Board, Chalkboard, High Contrast, and bundled SIL OFL fonts (**Kalam**, **Patrick Hand**, **DM Serif Display + Lato**, **Poppins**, **Spectral**).
 
 ## Voice Commands
@@ -66,11 +67,13 @@ chmod +x scripts/update_and_build.sh scripts/publish_release.sh
 ./scripts/update_and_build.sh
 ```
 
-To publish a lightweight (~10 MB) GitHub Release zip that existing installations can install via one-click auto-update (preserving their bundled 2.3 GB GGUF model):
+To publish a lightweight model-free GitHub Release zip (~6–7 MB) that uses Apple Foundation Models by default and lets users optionally download Qwen 3 4B in Settings:
 
 ```bash
 ./scripts/publish_release.sh
 ```
+
+*(Pass `--with-model` to `./scripts/setup_deps.sh` or `--bundle-model` to `./scripts/bundle_app.sh` only if you specifically want an embedded offline GGUF copy.)*
 
 ## License
 

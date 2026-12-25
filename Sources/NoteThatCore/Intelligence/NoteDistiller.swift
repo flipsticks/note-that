@@ -204,8 +204,9 @@ public struct VoiceEditResult: Equatable, Sendable {
 }
 
 /// Multi-tier offline classroom note distiller, vocabulary extractor, vocal drawing-space extractor, and multi-action voice-edit planner:
-/// - `standard` / `highQuality`: Crash-isolated Metal Qwen 3 4B (or custom GGUF) worker up to 32K context
-/// - `light`: macOS on-device Apple Foundation Models (0 MB extra app RAM)
+/// - `light` (default, ~0 GB extra RAM): macOS 26 on-device Apple Foundation Models (no download required)
+/// - `standard` (~3 GB RAM): Optional downloadable Qwen 3 4B Metal worker up to 32K context
+/// - `highQuality` (Large, ~5–10 GB RAM): Expanded context with Qwen 3 4B or a custom local GGUF model
 public actor NoteDistiller {
     public static func systemPrompt(for faithfulness: NoteFaithfulness) -> String {
         switch faithfulness {
@@ -565,9 +566,9 @@ public actor NoteDistiller {
     )
     private var prewarmedAppleSession: LanguageModelSession?
 
-    private var currentTier: LLMQualityTier = LLMQualityTier.recommendedForCurrentMac()
+    private var currentTier: LLMQualityTier = .light
     private var currentFaithfulness: NoteFaithfulness = .conciseSummary
-    private var currentContextTokens: Int = 8192
+    private var currentContextTokens: Int = 4096
     private var customModelURL: URL?
 
     public init() {}
@@ -586,6 +587,7 @@ public actor NoteDistiller {
         switch tier {
         case .light:
             await worker.stop()
+            self.currentContextTokens = 4096
             prewarmAppleSession()
             if appleModel.isAvailable {
                 return .appleFoundationModelsReady
@@ -604,17 +606,23 @@ public actor NoteDistiller {
                     let name = await worker.loadedModelDisplayName ?? modelURL.deletingPathExtension().lastPathComponent
                     return .localModelReady(name)
                 } catch {
+                    await worker.stop()
+                    self.currentContextTokens = 4096
                     if appleModel.isAvailable {
                         prewarmAppleSession()
                         return .appleFoundationModelsReady
                     }
                     return .fallbackOnly(error.localizedDescription)
                 }
-            } else if appleModel.isAvailable {
-                prewarmAppleSession()
-                return .appleFoundationModelsReady
             } else {
-                return .fallbackOnly("No offline model found.")
+                await worker.stop()
+                self.currentContextTokens = 4096
+                if appleModel.isAvailable {
+                    prewarmAppleSession()
+                    return .appleFoundationModelsReady
+                } else {
+                    return .fallbackOnly("No local model installed. Download Qwen 3 4B in Settings.")
+                }
             }
         }
     }
@@ -1179,7 +1187,7 @@ public actor NoteDistiller {
         if tier == .highQuality, let customURL, FileManager.default.fileExists(atPath: customURL.path) {
             return customURL
         }
-        return LocalLLMWorker.locateBundledModelURL()
+        return LocalLLMWorker.locateInstalledModelURL()
     }
 
     private func prewarmAppleSession() {

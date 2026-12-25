@@ -131,6 +131,7 @@ public final class ClassroomSessionController {
     public var statusNotice: String?
     public var lastAutoSavedNotesURL: URL?
     public let updater = AppUpdater()
+    public let modelManager = LocalModelManager()
 
     // MARK: - Review Mode & Presenter UI Coordination
     public var isReviewMode: Bool = false
@@ -308,8 +309,6 @@ public final class ClassroomSessionController {
 
         let savedWindow = ud.double(forKey: PrefKey.contextWindow)
         self.contextWindowSeconds = savedWindow > 0 ? min(1800, max(30, savedWindow)) : 300
-        self.qualityTier = LLMQualityTier(rawValue: ud.string(forKey: PrefKey.qualityTier) ?? "")
-            ?? LLMQualityTier.recommendedForCurrentMac()
         self.faithfulness = NoteFaithfulness(rawValue: ud.string(forKey: PrefKey.faithfulness) ?? "")
             ?? .conciseSummary
 
@@ -319,6 +318,10 @@ public final class ClassroomSessionController {
         } else {
             self.customModelURL = nil
         }
+
+        let hasLocalModel = (self.customModelURL != nil) || (LocalLLMWorker.locateInstalledModelURL() != nil)
+        self.qualityTier = LLMQualityTier.fromStoredValue(ud.string(forKey: PrefKey.qualityTier))
+            ?? LLMQualityTier.recommendedForCurrentMac(hasLocalModel: hasLocalModel)
 
         self.autoSaveNotes = ud.object(forKey: PrefKey.autoSaveNotes) as? Bool ?? true
         if let savedFolder = ud.string(forKey: PrefKey.autoSaveFolderPath), !savedFolder.isEmpty {
@@ -336,12 +339,27 @@ public final class ClassroomSessionController {
             vocab: savedVocab
         )
         transcriptBuffer.retentionSeconds = max(120, self.contextWindowSeconds + 60)
-        self.lastMaxContextTokens = self.contextCapacityPreset.resolvedTokens(for: self.qualityTier)
+        self.lastMaxContextTokens = self.contextCapacityPreset.resolvedTokens(for: self.effectiveLLMTier)
         self.contextMetrics = ContextUsageMetrics(
             systemTokens: self.lastExactSystemTokens,
             maxContextTokens: self.lastMaxContextTokens,
             isExactFromModel: false
         )
+        modelManager.onModelAvailabilityChanged = { [weak self] installed in
+            guard let self else { return }
+            if installed {
+                if self.qualityTier == .light {
+                    self.qualityTier = .standard
+                }
+                self.reloadLLMConfiguration()
+                self.showNotice("Qwen 3 4B ready")
+            } else {
+                if self.qualityTier != .light && self.customModelURL == nil {
+                    self.qualityTier = .light
+                }
+                self.reloadLLMConfiguration()
+            }
+        }
         refreshMicrophones()
     }
 
@@ -368,8 +386,25 @@ public final class ClassroomSessionController {
         isProcessingNote || isProcessingEdit
     }
 
+    public var hasAnyLocalGGUFModel: Bool {
+        if let customModelURL, FileManager.default.fileExists(atPath: customModelURL.path) {
+            return true
+        }
+        return modelManager.isInstalled
+    }
+
+    public var effectiveLLMTier: LLMQualityTier {
+        if qualityTier == .light || !hasAnyLocalGGUFModel {
+            return .light
+        }
+        return qualityTier
+    }
+
     public var resolvedContextCapacityTokens: Int {
-        contextCapacityPreset.resolvedTokens(for: qualityTier)
+        if effectiveLLMTier == .light || intelligenceStatus == .appleFoundationModelsReady {
+            return 4096
+        }
+        return contextCapacityPreset.resolvedTokens(for: effectiveLLMTier)
     }
 
     public var customModelDisplayName: String? {
@@ -401,8 +436,9 @@ public final class ClassroomSessionController {
     public func bootstrap() async {
         listeningState = .loadingEngine
         refreshMicrophones()
+        modelManager.refreshInstalledStatus()
 
-        let resolvedCtx = contextCapacityPreset.resolvedTokens(for: qualityTier)
+        let resolvedCtx = contextCapacityPreset.resolvedTokens(for: effectiveLLMTier)
         async let speechLocale = LiveSpeechEngine.ensureLocaleReady()
         async let llmStatus = noteDistiller.configure(
             tier: qualityTier,
@@ -552,6 +588,7 @@ public final class ClassroomSessionController {
         levelPollingTask?.cancel()
         contextRefreshTask?.cancel()
         autoSaveTask?.cancel()
+        modelManager.cancelDownload()
         let speech = speechEngine
         let distiller = noteDistiller
         Task.detached {
@@ -590,7 +627,7 @@ public final class ClassroomSessionController {
     public func setContextCapacityPreset(_ preset: ContextCapacityPreset) {
         guard preset != contextCapacityPreset else { return }
         contextCapacityPreset = preset
-        lastMaxContextTokens = preset.resolvedTokens(for: qualityTier)
+        lastMaxContextTokens = preset.resolvedTokens(for: effectiveLLMTier)
         refreshEstimatedContextMetrics()
         reloadLLMConfiguration()
     }
@@ -617,6 +654,12 @@ public final class ClassroomSessionController {
     public func clearCustomModel() {
         customModelURL = nil
         reloadLLMConfiguration()
+    }
+
+    public func deleteDownloadedLocalModel() async {
+        await noteDistiller.shutdown()
+        modelManager.deleteDownloadedModel()
+        showNotice("Removed local Qwen 3 4B model")
     }
 
     public func chooseAutoSaveFolderPanel() {
@@ -646,7 +689,7 @@ public final class ClassroomSessionController {
     }
 
     private func reloadLLMConfiguration() {
-        let targetCtx = contextCapacityPreset.resolvedTokens(for: qualityTier)
+        let targetCtx = contextCapacityPreset.resolvedTokens(for: effectiveLLMTier)
         showNotice("Updating model (\(targetCtx / 1024)K ctx)…")
         Task {
             let status = await noteDistiller.configure(
@@ -675,7 +718,7 @@ public final class ClassroomSessionController {
     private func refreshEstimatedContextMetrics() {
         let boardTok = estimateBoardTokens()
         let bufferedChars = transcriptBuffer.totalBufferedCharacterCount
-        let maxTranscriptChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+        let maxTranscriptChars = contextCapacityPreset.recommendedTranscriptChars(for: effectiveLLMTier)
         let activeChars = min(bufferedChars, maxTranscriptChars)
         let transcriptTok = Int(Double(activeChars) / 3.6)
         contextMetrics = ContextUsageMetrics(
@@ -2488,7 +2531,7 @@ public final class ClassroomSessionController {
         let forceAppend = !shouldForceNew && headingGroupingMode == .stayUntilNewTopic && hasTopical
         let snapshotSections = notes
         let currentTitle = lessonTitle
-        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: effectiveLLMTier)
 
         let distilled = await noteDistiller.distill(
             earlierContext: earlierContext,
@@ -2523,7 +2566,7 @@ public final class ClassroomSessionController {
 
         let hasTopical = notes.contains(where: { !$0.isVocabulary })
         let forceAppend = headingGroupingMode == .stayUntilNewTopic && hasTopical && !pendingForceNewHeading
-        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: effectiveLLMTier)
         let distilled = await noteDistiller.distillDrawSpace(
             earlierContext: earlierContext,
             recentTranscript: recentTranscript,
@@ -2556,7 +2599,7 @@ public final class ClassroomSessionController {
             }
         }
 
-        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: qualityTier)
+        let maxChars = contextCapacityPreset.recommendedTranscriptChars(for: effectiveLLMTier)
         let distilled = await noteDistiller.distillVocabulary(
             earlierContext: earlierContext,
             recentTranscript: recentTranscript,

@@ -10,13 +10,26 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Note That.app"
 HELPER_SRC="$ROOT_DIR/Helpers/notethat-llm"
 MODEL_SRC="$ROOT_DIR/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+BUNDLE_MODEL=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --bundle-model)
+      BUNDLE_MODEL=1
+      ;;
+    *)
+      echo "Usage: $0 [--bundle-model]" >&2
+      exit 1
+      ;;
+  esac
+done
 
 if [[ ! -x "$HELPER_SRC" ]]; then
   echo "ERROR: Offline LLM helper binary missing at $HELPER_SRC" >&2
   exit 1
 fi
-if [[ ! -f "$MODEL_SRC" ]]; then
-  echo "ERROR: Offline LLM model missing at $MODEL_SRC" >&2
+if [[ "$BUNDLE_MODEL" -eq 1 && ! -f "$MODEL_SRC" ]]; then
+  echo "ERROR: --bundle-model specified, but offline LLM model is missing at $MODEL_SRC" >&2
   exit 1
 fi
 
@@ -32,11 +45,10 @@ fi
 echo "==> Generating AppIcon.icns..."
 swift "$ROOT_DIR/scripts/generate_icon.swift" "$ROOT_DIR/.build/AppIcon.icns"
 
-echo "==> Assembling self-contained bundle at $APP_BUNDLE..."
+echo "==> Assembling lightweight app bundle at $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Helpers"
-mkdir -p "$APP_BUNDLE/Contents/Resources/Models"
 mkdir -p "$APP_BUNDLE/Contents/Resources/Fonts"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/NoteThat"
@@ -46,7 +58,13 @@ cp "$HELPER_SRC" "$APP_BUNDLE/Contents/Helpers/notethat-llm"
 chmod +x "$APP_BUNDLE/Contents/Helpers/notethat-llm"
 
 cp "$ROOT_DIR/.build/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-cp "$MODEL_SRC" "$APP_BUNDLE/Contents/Resources/Models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+if [[ "$BUNDLE_MODEL" -eq 1 ]]; then
+  mkdir -p "$APP_BUNDLE/Contents/Resources/Models"
+  echo "==> Copying bundled Qwen3-4B-Instruct-2507-Q4_K_M.gguf (--bundle-model)..."
+  cp "$MODEL_SRC" "$APP_BUNDLE/Contents/Resources/Models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+else
+  echo "==> Skipping bundled GGUF model (uses Apple On-Device by default; optional download in Settings)."
+fi
 if [[ -d "$ROOT_DIR/Sources/NoteThatCore/Resources/Fonts" ]]; then
   cp "$ROOT_DIR/Sources/NoteThatCore/Resources/Fonts/"*.ttf "$APP_BUNDLE/Contents/Resources/Fonts/"
 fi
@@ -75,9 +93,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.2.2</string>
+    <string>2.3.0</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>7</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.education</string>
     <key>LSMinimumSystemVersion</key>
@@ -105,4 +123,7 @@ otool -L "$APP_BUNDLE/Contents/Helpers/notethat-llm"
 
 echo "==> Bundle size:"
 du -sh "$APP_BUNDLE"
+if [[ "$BUNDLE_MODEL" -eq 0 ]]; then
+  echo "Note: Built without an embedded AI model. Users can download Qwen 3 4B (~2.5 GB) anytime in Settings."
+fi
 echo "Done: $APP_BUNDLE"

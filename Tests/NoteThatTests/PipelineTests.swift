@@ -355,6 +355,7 @@ struct PipelineTests {
 
     @Test("AppUpdater semver comparison handles leading v and differing lengths")
     func updaterVersionComparison() {
+        #expect(AppUpdater.isVersion("2.3.0", newerThan: "2.2.2") == true)
         #expect(AppUpdater.isVersion("2.2.2", newerThan: "2.2.1") == true)
         #expect(AppUpdater.isVersion("2.2.0", newerThan: "2.1.0") == true)
         #expect(AppUpdater.isVersion("2.1.0", newerThan: "2.0.0") == true)
@@ -362,6 +363,31 @@ struct PipelineTests {
         #expect(AppUpdater.isVersion("2.1", newerThan: "2.0.9") == true)
         #expect(AppUpdater.isVersion("2.1.0", newerThan: "2.1.0") == false)
         #expect(AppUpdater.isVersion("2.0.9", newerThan: "2.1.0") == false)
+    }
+
+    @Test("LLMQualityTier orders smallest to largest with RAM estimates, migrates legacy names, and validates GGUF header")
+    func modelTiersAndGGUFHeader() throws {
+        #expect(LLMQualityTier.allCases == [.light, .standard, .highQuality])
+        for tier in LLMQualityTier.allCases {
+            #expect(tier.rawValue.contains("RAM"))
+            #expect(LLMQualityTier.fromStoredValue(tier.rawValue) == tier)
+        }
+        #expect(LLMQualityTier.fromStoredValue("Light (Apple On-Device)") == .light)
+        #expect(LLMQualityTier.fromStoredValue("Standard (Qwen 3 4B)") == .standard)
+        #expect(LLMQualityTier.fromStoredValue("High Quality (16 GB+)") == .highQuality)
+        #expect(LLMQualityTier.recommendedForCurrentMac(hasLocalModel: false) == .light)
+
+        let tmpDir = FileManager.default.temporaryDirectory
+        let validURL = tmpDir.appendingPathComponent("notethat_valid_\(UUID().uuidString).gguf")
+        let invalidURL = tmpDir.appendingPathComponent("notethat_invalid_\(UUID().uuidString).gguf")
+        defer {
+            try? FileManager.default.removeItem(at: validURL)
+            try? FileManager.default.removeItem(at: invalidURL)
+        }
+        try Data("GGUF\u{03}\u{00}\u{00}\u{00}".utf8).write(to: validURL)
+        try Data("<!DOCTYPE html>".utf8).write(to: invalidURL)
+        #expect(LocalModelManager.hasGGUFMagicHeader(at: validURL) == true)
+        #expect(LocalModelManager.hasGGUFMagicHeader(at: invalidURL) == false)
     }
 
     @Test("VoiceCommandDetector supports natural variations, leading edit ownership, and false-positive guards")
@@ -564,9 +590,10 @@ struct PipelineTests {
         #expect(transcript.contains("[TOPIC]"))
     }
 
-    @Test("NoteDistiller runs Qwen 3 4B Metal worker fast and accurately on messy classroom speech")
+    @Test("NoteDistiller runs Qwen 3 4B Metal worker when installed, or falls back cleanly when model-free")
     func qwen3MetalWorkerDistillation() async {
         let distiller = NoteDistiller()
+        let hasLocalGGUF = LocalLLMWorker.locateInstalledModelURL() != nil
         let status = await distiller.configure(tier: .standard, customModelURL: nil)
         defer { Task { await distiller.shutdown() } }
 
@@ -584,10 +611,14 @@ struct PipelineTests {
             lessonTitle: "Economics — Monetary Policy"
         )
         let elapsed = t0.duration(to: .now)
-        print("Qwen3-4B Economics (\(elapsed)) -> Action:", result.action, "| Heading:", result.heading, "| Point:", result.takeaway, "| Simple:", result.differentiatedText, "| Engine:", result.engineUsed)
+        print("Distillation Economics (\(elapsed)) -> Action:", result.action, "| Heading:", result.heading, "| Point:", result.takeaway, "| Simple:", result.differentiatedText, "| Engine:", result.engineUsed)
 
         #expect(!result.heading.isEmpty || !result.takeaway.isEmpty)
-        #expect(result.engineUsed.contains("Qwen"))
+        if hasLocalGGUF {
+            #expect(result.engineUsed.contains("Qwen"))
+        } else {
+            #expect(result.engineUsed == "Apple Foundation Models" || result.engineUsed == "Fallback")
+        }
     }
 
     @Test("End-to-end offline audio: SpeechTranscriber -> VoiceCommandDetector -> Qwen 3 4B Metal worker")

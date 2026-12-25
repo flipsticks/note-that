@@ -361,13 +361,31 @@ public actor LocalLLMWorker {
         return nil
     }
 
-    public static func locateBundledModelURL() -> URL? {
+    public static func applicationSupportModelsDirectory() -> URL {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base
+            .appendingPathComponent("Note That", isDirectory: true)
+            .appendingPathComponent("Models", isDirectory: true)
+    }
+
+    public static func locateInstalledModelURL() -> URL? {
         let fm = FileManager.default
         let preferredNames = [
             "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
             "qwen2.5-3b-instruct-q4_k_m.gguf"
         ]
 
+        // 1. User-downloaded model in ~/Library/Application Support/Note That/Models
+        let appSupportModels = applicationSupportModelsDirectory()
+        for name in preferredNames {
+            let candidate = appSupportModels.appendingPathComponent(name)
+            if fm.fileExists(atPath: candidate.path) { return candidate }
+        }
+
+        // 2. Legacy bundled model inside the .app bundle
         if let resourceURL = Bundle.main.resourceURL {
             for name in preferredNames {
                 let c1 = resourceURL.appendingPathComponent("Models/\(name)")
@@ -377,6 +395,7 @@ public actor LocalLLMWorker {
             }
         }
 
+        // 3. Local dev checkout / swift test models directory
         let cwdModels = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("models")
         for name in preferredNames {
             let candidate = cwdModels.appendingPathComponent(name)
@@ -395,5 +414,9 @@ public actor LocalLLMWorker {
         }
 
         return nil
+    }
+
+    public static func locateBundledModelURL() -> URL? {
+        locateInstalledModelURL()
     }
 }

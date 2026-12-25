@@ -43,9 +43,8 @@ public enum UpdateState: Equatable {
     case failed(String)
 }
 
-/// Checks GitHub Releases for `flipsticks/note-that` and installs lightweight `.app` update zips
-/// while preserving the existing Mac's bundled 2.3 GB offline GGUF model (or rebuilds via git when
-/// no binary zip asset is attached).
+/// Checks GitHub Releases for `flipsticks/note-that` and installs lightweight model-free `.app`
+/// update zips (migrating any legacy bundled `.gguf` model into Application Support on update).
 @MainActor
 @Observable
 public final class AppUpdater {
@@ -63,7 +62,7 @@ public final class AppUpdater {
 
     public var currentVersion: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "2.2.2"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "2.3.0"
     }
 
     public var availableRelease: ReleaseInfo? {
@@ -314,19 +313,26 @@ public final class AppUpdater {
                 return
             }
 
-            // Preserve the existing Mac's bundled 2.3 GB offline GGUF model if this is a lightweight update zip.
-            let stagedModelsDir = stagedApp.appendingPathComponent("Contents/Resources/Models", isDirectory: true)
+            // Migrate any legacy bundled .gguf models out of the old .app into Application Support
+            // so updated .app bundles stay lightweight (~15 MB) while preserving the user's offline model.
             let currentModelsDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Models", isDirectory: true)
-            let stagedHasGGUF = (try? fm.contentsOfDirectory(at: stagedModelsDir, includingPropertiesForKeys: nil))?
-                .contains(where: { $0.pathExtension.lowercased() == "gguf" }) == true
-
-            if !stagedHasGGUF, fm.fileExists(atPath: currentModelsDir.path) {
-                state = .installing("Preserving offline AI model…")
-                try? fm.createDirectory(at: stagedModelsDir.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if fm.fileExists(atPath: stagedModelsDir.path) {
-                    try? fm.removeItem(at: stagedModelsDir)
+            if let existingItems = try? fm.contentsOfDirectory(at: currentModelsDir, includingPropertiesForKeys: nil) {
+                let ggufs = existingItems.filter { $0.pathExtension.lowercased() == "gguf" }
+                if !ggufs.isEmpty {
+                    let appSupportModels = LocalLLMWorker.applicationSupportModelsDirectory()
+                    try? fm.createDirectory(at: appSupportModels, withIntermediateDirectories: true)
+                    var migratedAny = false
+                    for gguf in ggufs {
+                        let dest = appSupportModels.appendingPathComponent(gguf.lastPathComponent)
+                        if !fm.fileExists(atPath: dest.path) {
+                            if !migratedAny {
+                                state = .installing("Migrating offline AI model to Application Support…")
+                                migratedAny = true
+                            }
+                            try? fm.copyItem(at: gguf, to: dest)
+                        }
+                    }
                 }
-                try fm.copyItem(at: currentModelsDir, to: stagedModelsDir)
             }
 
             state = .installing("Verifying & signing…")

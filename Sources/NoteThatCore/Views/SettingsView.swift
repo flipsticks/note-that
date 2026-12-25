@@ -117,6 +117,12 @@ public struct SettingsView: View {
                     }
                 }
 
+                Text(controller.qualityTier.shortDescription)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+
+                optionalLocalModelRow
+
                 Picker("Model Context Capacity", selection: Binding(
                     get: { controller.contextCapacityPreset },
                     set: { controller.setContextCapacityPreset($0) }
@@ -126,6 +132,13 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .disabled(!controller.hasAnyLocalGGUFModel || controller.qualityTier == .light)
+
+                if !controller.hasAnyLocalGGUFModel || controller.qualityTier == .light {
+                    Text("Apple On-Device uses a fixed 4K context window.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
 
                 if controller.qualityTier == .highQuality {
                     LabeledContent("Custom Model (.gguf)") {
@@ -142,7 +155,7 @@ public struct SettingsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 .buttonStyle(.borderless)
-                                .help("Use built-in model")
+                                .help("Use downloaded Qwen 3 4B model")
                             }
                             Button("Choose…") {
                                 controller.chooseCustomModelPanel()
@@ -192,6 +205,77 @@ public struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 520, idealWidth: 550, minHeight: 500, idealHeight: 740)
+    }
+
+    @ViewBuilder
+    private var optionalLocalModelRow: some View {
+        LabeledContent("Local Model (Qwen 3 4B)") {
+            switch controller.modelManager.state {
+            case .notInstalled:
+                HStack(spacing: 8) {
+                    Text(controller.qualityTier != .light && controller.customModelURL == nil
+                         ? "Not downloaded — using Apple On-Device"
+                         : "Optional offline upgrade")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(controller.qualityTier != .light && controller.customModelURL == nil ? .orange : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if controller.qualityTier != .light && controller.customModelURL == nil {
+                        Button("Download (\(LocalModelManager.estimatedDownloadSizeLabel))") {
+                            controller.modelManager.startDownload()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Download (\(LocalModelManager.estimatedDownloadSizeLabel))") {
+                            controller.modelManager.startDownload()
+                        }
+                    }
+                }
+
+            case .downloading(let progress, let bytesWritten, let totalBytes):
+                VStack(alignment: .trailing, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text("Downloading Qwen 3 4B… \(LocalModelManager.formatByteCount(bytesWritten)) / \(LocalModelManager.formatByteCount(totalBytes)) (\(Int(progress * 100))%)")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                        Button("Cancel") {
+                            controller.modelManager.cancelDownload()
+                        }
+                        .controlSize(.small)
+                    }
+                    ProgressView(value: progress)
+                        .frame(maxWidth: 260)
+                }
+
+            case .installed(_, let sizeBytes, let isManagedDownload):
+                HStack(spacing: 8) {
+                    Label("Installed (\(LocalModelManager.formatByteCount(sizeBytes)))", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.green)
+                    Button("Reveal") {
+                        controller.modelManager.revealInstalledModelInFinder()
+                    }
+                    if isManagedDownload {
+                        Button("Delete", role: .destructive) {
+                            Task { await controller.deleteDownloadedLocalModel() }
+                        }
+                    }
+                }
+
+            case .failed(let message):
+                VStack(alignment: .trailing, spacing: 5) {
+                    Text(message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.trailing)
+                    Button("Retry Download") {
+                        controller.modelManager.startDownload()
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder

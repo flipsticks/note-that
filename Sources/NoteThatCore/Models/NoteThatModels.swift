@@ -740,30 +740,59 @@ public struct ContextUsageMetrics: Equatable, Sendable {
 }
 
 public enum LLMQualityTier: String, CaseIterable, Identifiable, Sendable {
-    case standard = "Standard (Qwen 3 4B)"
-    case highQuality = "High Quality (16 GB+)"
-    case light = "Light (Apple On-Device)"
+    case light = "Light — Apple On-Device (~0 GB extra RAM)"
+    case standard = "Standard — Qwen 3 4B (~3 GB RAM)"
+    case highQuality = "Large — Expanded / Custom (~5–10 GB RAM)"
 
     public var id: String { rawValue }
 
+    public var requiresLocalGGUF: Bool {
+        self != .light
+    }
+
+    public var shortDescription: String {
+        switch self {
+        case .light:
+            return "Built into macOS 26 with zero download and minimal memory."
+        case .standard:
+            return "Optional ~2.5 GB Qwen 3 4B download for sharper grouping, edits, and up to 32K context on 8 GB+ Macs."
+        case .highQuality:
+            return "Expanded context with Qwen 3 4B or a custom local .gguf model on 16 GB+ Macs."
+        }
+    }
+
     public var contextTokens: Int {
         switch self {
+        case .light: return 4096
         case .standard: return 8192
         case .highQuality: return 16384
-        case .light: return 4096
         }
     }
 
     public var recommendedTranscriptChars: Int {
         switch self {
+        case .light: return 10_000
         case .standard: return 22_000
         case .highQuality: return 48_000
-        case .light: return 10_000
         }
     }
 
-    public static func recommendedForCurrentMac() -> LLMQualityTier {
-        ProcessInfo.processInfo.physicalMemory >= 15_000_000_000 ? .highQuality : .standard
+    public static func fromStoredValue(_ raw: String?) -> LLMQualityTier? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if let exact = LLMQualityTier(rawValue: raw) {
+            return exact
+        }
+        switch raw {
+        case "Light (Apple On-Device)": return .light
+        case "Standard (Qwen 3 4B)": return .standard
+        case "High Quality (16 GB+)": return .highQuality
+        default: return nil
+        }
+    }
+
+    public static func recommendedForCurrentMac(hasLocalModel: Bool = false) -> LLMQualityTier {
+        guard hasLocalModel else { return .light }
+        return ProcessInfo.processInfo.physicalMemory >= 15_000_000_000 ? .highQuality : .standard
     }
 }
 

@@ -34,7 +34,7 @@ echo "==> Pulling latest changes from origin/main..."
 git pull --ff-only origin main
 
 echo "==> Rebuilding Helpers/notethat-llm..."
-if [[ -d "$ROOT_DIR/vendor/llama-build" && -f "$ROOT_DIR/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" ]]; then
+if [[ -d "$ROOT_DIR/vendor/llama-build" ]]; then
   clang++ -std=c++17 -O3 -mmacosx-version-min=26.0 -Wno-deprecated-declarations \
     -I"$ROOT_DIR/vendor/llama.cpp/include" \
     -I"$ROOT_DIR/vendor/llama.cpp/ggml/include" \
@@ -48,7 +48,7 @@ if [[ -d "$ROOT_DIR/vendor/llama-build" && -f "$ROOT_DIR/models/Qwen3-4B-Instruc
     -framework Accelerate -framework Metal -framework MetalKit -framework Foundation \
     -o "$ROOT_DIR/Helpers/notethat-llm"
 else
-  echo "    vendor/llama-build or model not found — running full ./scripts/setup_deps.sh..."
+  echo "    vendor/llama-build not found — running ./scripts/setup_deps.sh..."
   "$ROOT_DIR/scripts/setup_deps.sh"
 fi
 

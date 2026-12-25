@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Packages a lightweight Note That update zip (omitting the 2.3 GB offline GGUF model so it uploads
-# cleanly under GitHub Releases' 2 GiB limit) and publishes/updates the GitHub Release via `gh`.
-# Installed Macs running Note That automatically preserve their existing bundled GGUF model when updating.
+# Packages a lightweight model-free Note That release zip (~6–7 MB zipped, ~15 MB app) that runs on
+# Apple Foundation Models by default and lets users download Qwen 3 4B (~2.5 GB) optionally in Settings.
+# Existing installations migrate any legacy bundled GGUF model into Application Support automatically.
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -14,16 +14,16 @@ if [[ ! -d "$APP_BUNDLE" ]]; then
   "$ROOT_DIR/scripts/bundle_app.sh"
 fi
 
-PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "2.2.2")"
+PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "2.3.0")"
 TAG="${1:-v${PLIST_VERSION}}"
 STAGE_DIR="$(mktemp -d /tmp/notethat-release-stage-XXXXXX)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
-echo "==> Staging lightweight update bundle (without 2.3 GB GGUF model)..."
+echo "==> Staging model-free release bundle (Apple On-Device default; optional Qwen 3 4B in Settings)..."
 cp -R "$APP_BUNDLE" "$STAGE_DIR/Note That.app"
 rm -f "$STAGE_DIR/Note That.app/Contents/Resources/Models/"*.gguf
 
-ZIP_NAME="Note-That-${TAG}-update.zip"
+ZIP_NAME="Note-That-${TAG}.zip"
 ZIP_PATH="$DIST_DIR/$ZIP_NAME"
 rm -f "$ZIP_PATH"
 
