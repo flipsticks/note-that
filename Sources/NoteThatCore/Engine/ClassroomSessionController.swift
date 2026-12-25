@@ -312,14 +312,16 @@ public final class ClassroomSessionController {
         self.faithfulness = NoteFaithfulness(rawValue: ud.string(forKey: PrefKey.faithfulness) ?? "")
             ?? .conciseSummary
 
+        let resolvedCustomURL: URL?
         if let savedCustomPath = ud.string(forKey: PrefKey.customModelPath),
            FileManager.default.fileExists(atPath: savedCustomPath) {
-            self.customModelURL = URL(fileURLWithPath: savedCustomPath)
+            resolvedCustomURL = URL(fileURLWithPath: savedCustomPath)
         } else {
-            self.customModelURL = nil
+            resolvedCustomURL = nil
         }
+        self.customModelURL = resolvedCustomURL
 
-        let hasLocalModel = (self.customModelURL != nil) || (LocalLLMWorker.locateInstalledModelURL() != nil)
+        let hasLocalModel = (resolvedCustomURL != nil) || (LocalLLMWorker.locateInstalledModelURL() != nil)
         self.qualityTier = LLMQualityTier.fromStoredValue(ud.string(forKey: PrefKey.qualityTier))
             ?? LLMQualityTier.recommendedForCurrentMac(hasLocalModel: hasLocalModel)
 
